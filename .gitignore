@@ -1,0 +1,56 @@
+# Build artifacts
+build/
+build*/
+out/
+cmake-build-*/
+_deps/
+*.o
+*.a
+*.lib
+*.so
+*.so.*
+*.pyd
+*.dll
+*.exe
+*.ppm
+
+# Python environments & caches
+.venv/
+.python/
+.uv-cache/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Prebuilt third-party SDKs & cached FetchContent sources
+/third_party/
+
+# Training runs & checkpoints
+runs/
+checkpoints/
+datasets/
+*.pt
+*.pth
+*.npz
+*.h5
+*.hdf5
+*.onnx
+!python/tests/fixtures/*.onnx
+!assets/ivc/**/*.onnx
+
+# Temporary USD probes
+.probe.usda
+assets/ivc/kits_usda/.probe.usda
+
+# IDE & OS metadata
+.vscode/
+.idea/
+.vs/
+*.sln
+*.vcxproj*
+.DS_Store
+Thumbs.db
