@@ -1,0 +1,1277 @@
+#include "core/Application.h"
+#include "core/Input.h"
+#include "core/Logger.h"
+#include "core/Window.h"
+#include "editor/ControlsPanel.h"
+#include "editor/ImGuiLayer.h"
+#include "editor/MaterialEditorPanel.h"
+#include "editor/StageFileDialog.h"
+#include "editor/StagePanel.h"
+#include "editor/TelemetryPanel.h"
+#include "editor/ViewportPanel.h"
+#include "editor/WorldModelPanel.h"
+#include "pathtracer/PathTracer.h"
+#include "renderer/ViewportRenderer.h"
+#include "rhi/Buffer.h"
+#include "rhi/ComputeShader.h"
+#include "rhi/Framebuffer.h"
+#include "rhi/GLCheck.h"
+#include "rhi/Shader.h"
+#include "rhi/Texture2D.h"
+#include "rhi/VertexArray.h"
+#include "scene/BuiltinScenes.h"
+#include "scene/Scene.h"
+#include "stage/StageManager.h"
+#include "worldmodel/WorldModelBridge.h"
+
+#include "rt_infer/world_model_runner.hpp"
+#include "rt_sim/ivc_mohenjo_daro_env.hpp"
+
+#include <glad/gl.h>
+#include <GLFW/glfw3.h>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
+#include <imgui.h>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+struct CLIOptions {
+    bool showHelp = false;
+    bool verifyOnly = false;
+    bool headless = false;
+    bool forceVisible = false;
+    bool resetLayout = false;
+    bool widthExplicit = false;
+    bool heightExplicit = false;
+    bool modeExplicit = false;
+    uint64_t maxFrames = 0;
+    uint32_t width = 1280;
+    uint32_t height = 720;
+    uint32_t samplesPerFrame = 2;
+    uint32_t presetArg = 0;
+    std::optional<float> solarHourArg;
+    std::string sceneArg = "cornell";
+    std::string modeArg = "pathtraced";
+    std::string screenshotArg;
+    std::string onnxArg;
+    std::string pilotArg;
+    std::string replayArg;
+    std::string regimeArg = "hifi";
+    std::string layoutIniArg;
+    std::string stageArg;
+    std::string bridgeHostArg = "127.0.0.1";
+    uint16_t bridgePort = rt::usd::kDefaultBridgePort;
+    bool parseError = false;
+    std::string errorMsg;
+};
+
+bool ParseStrictUnsigned(const char* raw, uint64_t& out) {
+    if (raw == nullptr || raw[0] == '\0') {
+        return false;
+    }
+    const std::string_view sv(raw);
+    for (char c : sv) {
+        if (!std::isdigit(static_cast<unsigned char>(c))) {
+            return false;
+        }
+    }
+    try {
+        size_t pos = 0;
+        const unsigned long long val = std::stoull(std::string(sv), &pos, 10);
+        if (pos != sv.size()) {
+            return false;
+        }
+        out = static_cast<uint64_t>(val);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+void PrintUsage() {
+    std::cout
+        << "RealityTransformer Studio (OpenGL 4.6 PBR / Compute Path Tracer + World Model)\n"
+        << "Usage: RealityTransformer [options]\n"
+        << "  --help                 Show this help message and exit\n"
+        << "  --verify-only          Run headless Core + OpenGL 4.6 RHI smoke verification\n"
+        << "  --headless             Create a hidden GLFW window (no GUI swap)\n"
+        << "  --visible              Force a visible window (even with --verify-only)\n"
+        << "  --frames <N>           Render N frames (>= 0) and exit cleanly\n"
+        << "  --width <W>            Viewport width (default: 1280)\n"
+        << "  --height <H>           Viewport height (default: 720)\n"
+        << "  --samples <S>          Path-tracer samples per frame (default: 2)\n"
+        << "  --scene <name>         cornell | pbr_showcase | ivc_live | worldmodel_live | hal_tejas_live | worldmodel_replay\n"
+        << "  --stage <path.usda>    Load an OpenUSD (.usda) stage directly into Viewport\n"
+        << "  --mode <mode>          pathtraced | raster | albedo | normal | heatmap\n"
+        << "  --preset <1|2|3|4>     Mohenjo-daro camera & render-mode preset (1=FreeFly, 2=StreetWalk, 3=GreatBath PT, 4=Pashupati PT)\n"
+        << "  --solar-hour <H>       Solar clock hour [0..24) at 27.32N latitude (e.g. 6.5, 11.5, 17.5)\n"
+        << "  --onnx <path>          ONNX Policy / World Model path (ivc_live / worldmodel_live / hal_tejas_live)\n"
+        << "  --pilot <path>         ONNX Neural Pilot path (for hal_tejas_live)\n"
+        << "  --replay <path>        Ghost trajectory JSON path (for worldmodel_replay)\n"
+        << "  --regime <r>           nominal | hifi (for worldmodel_live, default: hifi)\n"
+        << "  --bridge-host <ip>     Python State Bridge UDP bind host (default: 127.0.0.1; use 0.0.0.0 for WSL2<->Windows)\n"
+        << "  --bridge-port <port>   Python State Bridge UDP port (default: 5555)\n"
+        << "  --layout-ini <path>    ImGui layout persistence file (default: <exe_dir>/studio_layout.ini)\n"
+        << "  --reset-layout         Reset interactive Studio panel layout to defaults\n"
+        << "  --screenshot <path>    Export final rendered viewport to PPM\n";
+}
+
+CLIOptions ParseCLI(int argc, char** argv) {
+    CLIOptions opts;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--help" || arg == "-h") {
+            opts.showHelp = true;
+        } else if (arg == "--verify-only") {
+            opts.verifyOnly = true;
+        } else if (arg == "--headless") {
+            opts.headless = true;
+        } else if (arg == "--visible") {
+            opts.forceVisible = true;
+        } else if (arg == "--reset-layout") {
+            opts.resetLayout = true;
+        } else if (arg == "--frames") {
+            if (i + 1 >= argc) {
+                opts.parseError = true;
+                opts.errorMsg = "--frames requires a non-negative integer argument";
+                return opts;
+            }
+            if (!ParseStrictUnsigned(argv[++i], opts.maxFrames)) {
+                opts.parseError = true;
+                opts.errorMsg = "Invalid non-negative integer for --frames";
+                return opts;
+            }
+        } else if (arg == "--width" || arg == "--height" || arg == "--samples" || arg == "--bridge-port" || arg == "--preset") {
+            if (i + 1 >= argc) {
+                opts.parseError = true;
+                opts.errorMsg = std::string(arg) + " requires a positive integer argument";
+                return opts;
+            }
+            uint64_t v = 0;
+            if (!ParseStrictUnsigned(argv[++i], v) || v == 0) {
+                opts.parseError = true;
+                opts.errorMsg = std::string("Invalid positive integer for ") + std::string(arg);
+                return opts;
+            }
+            if (arg == "--width") {
+                opts.width = static_cast<uint32_t>(v);
+                opts.widthExplicit = true;
+            } else if (arg == "--height") {
+                opts.height = static_cast<uint32_t>(v);
+                opts.heightExplicit = true;
+            } else if (arg == "--bridge-port") {
+                if (v > 65535u) {
+                    opts.parseError = true;
+                    opts.errorMsg = "--bridge-port must be in range 1..65535";
+                    return opts;
+                }
+                opts.bridgePort = static_cast<uint16_t>(v);
+            } else if (arg == "--preset") {
+                if (v < 1u || v > 4u) {
+                    opts.parseError = true;
+                    opts.errorMsg = "--preset must be 1, 2, 3, or 4";
+                    return opts;
+                }
+                opts.presetArg = static_cast<uint32_t>(v);
+            } else {
+                opts.samplesPerFrame = static_cast<uint32_t>(v);
+            }
+        } else if (arg == "--solar-hour") {
+            if (i + 1 >= argc) {
+                opts.parseError = true;
+                opts.errorMsg = "--solar-hour requires a floating-point hour argument";
+                return opts;
+            }
+            try {
+                const float sh = std::stof(std::string(argv[++i]));
+                if (!std::isfinite(sh)) {
+                    opts.parseError = true;
+                    opts.errorMsg = "Invalid number for --solar-hour";
+                    return opts;
+                }
+                opts.solarHourArg = sh;
+            } catch (...) {
+                opts.parseError = true;
+                opts.errorMsg = "Invalid number for --solar-hour";
+                return opts;
+            }
+        } else if (arg == "--scene" || arg == "--mode" || arg == "--screenshot" ||
+                   arg == "--onnx" || arg == "--pilot" || arg == "--replay" || arg == "--regime" ||
+                   arg == "--layout-ini" || arg == "--stage" || arg == "--bridge-host") {
+            if (i + 1 >= argc) {
+                opts.parseError = true;
+                opts.errorMsg = std::string(arg) + " requires an argument";
+                return opts;
+            }
+            const std::string val = argv[++i];
+            if (arg == "--scene") opts.sceneArg = val;
+            else if (arg == "--mode") {
+                opts.modeArg = val;
+                opts.modeExplicit = true;
+            }
+            else if (arg == "--screenshot") opts.screenshotArg = val;
+            else if (arg == "--onnx") opts.onnxArg = val;
+            else if (arg == "--pilot") opts.pilotArg = val;
+            else if (arg == "--replay") opts.replayArg = val;
+            else if (arg == "--regime") opts.regimeArg = val;
+            else if (arg == "--layout-ini") opts.layoutIniArg = val;
+            else if (arg == "--stage") opts.stageArg = val;
+            else if (arg == "--bridge-host") opts.bridgeHostArg = val;
+        } else {
+            opts.parseError = true;
+            opts.errorMsg = std::string("Unknown argument: ") + std::string(arg);
+            return opts;
+        }
+    }
+    return opts;
+}
+
+bool WriteTexturePPMTopDown(const std::filesystem::path& path, GLuint texId, int width, int height) {
+    if (texId == 0u || width <= 0 || height <= 0) {
+        return false;
+    }
+    const size_t totalBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+    std::vector<uint8_t> bottomUp(totalBytes, 0u);
+    glGetTextureImage(
+        texId,
+        0,
+        GL_RGBA,
+        GL_UNSIGNED_BYTE,
+        static_cast<GLsizei>(bottomUp.size()),
+        bottomUp.data());
+
+    std::error_code ec;
+    if (path.has_parent_path()) {
+        std::filesystem::create_directories(path.parent_path(), ec);
+    }
+    std::ofstream out(path, std::ios::binary);
+    if (!out) {
+        return false;
+    }
+    out << "P6\n" << width << " " << height << "\n255\n";
+    for (int y = height - 1; y >= 0; --y) {
+        for (int x = 0; x < width; ++x) {
+            const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
+            const char rgb[3] = {
+                static_cast<char>(bottomUp[idx]),
+                static_cast<char>(bottomUp[idx + 1]),
+                static_cast<char>(bottomUp[idx + 2])
+            };
+            out.write(rgb, 3);
+        }
+    }
+    return static_cast<bool>(out);
+}
+
+RealityTransformer::RenderMode ParseRenderMode(const std::string& modeStr) {
+    using RealityTransformer::RenderMode;
+    std::string lower = modeStr;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    if (lower == "raster" || lower == "rasterpbr" || lower == "pbr") return RenderMode::RasterPBR;
+    if (lower == "albedo" || lower == "albedobuffer") return RenderMode::AlbedoBuffer;
+    if (lower == "normal" || lower == "normalbuffer") return RenderMode::NormalBuffer;
+    if (lower == "heatmap" || lower == "bvhheatmap") return RenderMode::BVHHeatmap;
+    return RenderMode::PathTraced;
+}
+
+int RunVerifyOnly(const CLIOptions& opts) {
+    using namespace RealityTransformer;
+
+    WindowSpec spec;
+    spec.title = "RealityTransformer Verify";
+    spec.width = 640;
+    spec.height = 480;
+    spec.visible = opts.forceVisible;
+    spec.vsync = false;
+    spec.debugContext = true;
+
+    auto window = Window::Create(spec);
+    if (!window.has_value() || !window->IsValid()) {
+        Logger::Fatal("Verify", "Failed to initialize OpenGL 4.6 window");
+        return 1;
+    }
+
+    if (!GLAD_GL_VERSION_4_6) {
+        Logger::Fatal("Verify", "OpenGL 4.6 Core is not active");
+        return 1;
+    }
+
+    if (!GLCheck::VerifyCleanGLState("M1_Startup")) {
+        return 1;
+    }
+
+    static constexpr const char* kVertSrc = R"(#version 460 core
+layout(location = 0) in vec3 aPos;
+layout(std140, binding = 0) uniform TestUBO {
+    vec4 uColor;
+};
+out vec4 vColor;
+void main() {
+    vColor = uColor;
+    gl_Position = vec4(aPos, 1.0);
+}
+)";
+
+    static constexpr const char* kFragSrc = R"(#version 460 core
+in vec4 vColor;
+out vec4 FragColor;
+void main() {
+    FragColor = vColor;
+}
+)";
+
+    static constexpr const char* kCompSrc = R"(#version 460 core
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+layout(rgba32f, binding = 0) uniform writeonly image2D uOutImage;
+layout(std430, binding = 0) buffer OutBuffer {
+    uint values[];
+};
+void main() {
+    imageStore(uOutImage, ivec2(0, 0), vec4(0.25, 0.5, 0.75, 1.0));
+    values[0] = 0x12345678u;
+}
+)";
+
+    std::string shaderErr;
+    auto shader = Shader::CreateFromSource(kVertSrc, kFragSrc, "m1_smoke.vert", "m1_smoke.frag", {}, &shaderErr);
+    if (!shader.has_value()) {
+        Logger::Fatal("Verify", "Graphics shader compile/link failed: " + shaderErr);
+        return 1;
+    }
+
+    auto compute = ComputeShader::CreateFromSource(kCompSrc, "m1_smoke.comp", {}, &shaderErr);
+    if (!compute.has_value()) {
+        Logger::Fatal("Verify", "Compute shader compile/link failed: " + shaderErr);
+        return 1;
+    }
+
+    const std::array<glm::vec3, 3> vertices = {
+        glm::vec3(-0.5f, -0.5f, 0.0f),
+        glm::vec3( 0.5f, -0.5f, 0.0f),
+        glm::vec3( 0.0f,  0.5f, 0.0f)
+    };
+    const std::array<uint32_t, 3> indices = { 0u, 1u, 2u };
+
+    auto vbo = VertexBuffer::Create<glm::vec3>(vertices);
+    auto ebo = IndexBuffer::Create(indices);
+    auto vao = VertexArray::Create();
+    if (!vbo || !ebo || !vao) {
+        Logger::Fatal("Verify", "Failed to create VAO/VBO/EBO");
+        return 1;
+    }
+
+    const std::array<VertexAttribute, 1> attrs = {
+        VertexAttribute{ 0, 3, GL_FLOAT, false, 0 }
+    };
+    vao->AttachVertexBuffer(0, *vbo, sizeof(glm::vec3), attrs);
+    vao->AttachIndexBuffer(*ebo);
+
+    const glm::vec4 testColor(0.2f, 0.6f, 0.9f, 1.0f);
+    auto ubo = UBO::Create(sizeof(glm::vec4), &testColor);
+    uint32_t initVal = 0u;
+    auto ssbo = SSBO::Create(sizeof(uint32_t), &initVal);
+    auto imageTex = Texture2D::Create(16, 16, TextureFormat::RGBA32F, TextureFilter::Nearest);
+    FramebufferSpec fbSpec;
+    fbSpec.width = 64;
+    fbSpec.height = 64;
+    auto fbo = Framebuffer::Create(fbSpec);
+
+    if (!ubo || !ssbo || !imageTex || !fbo || !fbo->IsComplete()) {
+        Logger::Fatal("Verify", "Failed to create UBO/SSBO/Texture2D/Framebuffer");
+        return 1;
+    }
+
+    ssbo->BindBase(0);
+    imageTex->BindImage(0, GL_WRITE_ONLY);
+    compute->Dispatch(1, 1, 1);
+    ComputeShader::Unbind();
+
+    uint32_t readVal = 0u;
+    if (!ssbo->ReadBack(0, sizeof(uint32_t), &readVal) || readVal != 0x12345678u) {
+        Logger::Fatal("Verify", "SSBO readback mismatch");
+        return 1;
+    }
+
+    fbo->Bind();
+    glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    ubo->BindBase(0);
+    shader->Bind();
+    vao->Bind();
+    glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(ebo->GetCount()), GL_UNSIGNED_INT, nullptr);
+    VertexArray::Unbind();
+    Shader::Unbind();
+    Framebuffer::Unbind();
+
+    if (!GLCheck::VerifyCleanGLState("M1_RHI_Smoke", { 0u, 0u, true, true })) {
+        Logger::Fatal("Verify", "GL state verification failed after M1 smoke test");
+        return 1;
+    }
+
+    Logger::Info("Verify", "[PASS] RealityTransformer Core + RHI verification succeeded.");
+    return 0;
+}
+
+class StudioApplication final : public RealityTransformer::Application {
+public:
+    StudioApplication(RealityTransformer::ApplicationConfig config, CLIOptions cli)
+        : Application(std::move(config)), m_CLI(std::move(cli))
+    {
+    }
+
+protected:
+    bool OnInit() override {
+        using namespace RealityTransformer;
+
+        m_RenderMode = ParseRenderMode(m_CLI.modeArg);
+        m_PTSettings.samplesPerFrame = m_CLI.samplesPerFrame;
+        m_PTSettings.enableDenoiser = true;
+
+        std::string sceneLower = m_CLI.sceneArg;
+        std::transform(sceneLower.begin(), sceneLower.end(), sceneLower.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+
+        bool loaded = false;
+        bool isIvcStage = false;
+        std::string stageLabel = "ViewportStage";
+        if (sceneLower == "ivc_live" || sceneLower == "ivc" || sceneLower == "mohenjo_daro") {
+            const std::filesystem::path ivcStage = ResolveIvcStagePath(m_CLI.stageArg);
+            loaded = !ivcStage.empty() && m_StageManager.LoadStageFromUsda(m_Scene, ivcStage);
+            m_PlayingWM = false;
+            isIvcStage = loaded;
+            if (loaded) {
+                InitIvcLiveSimulation();
+                if (!m_CLI.modeExplicit && m_CLI.presetArg == 0u) {
+                    m_RenderMode = RenderMode::RasterPBR;
+                }
+            }
+        } else if (!m_CLI.stageArg.empty()) {
+            loaded = m_StageManager.LoadStageFromUsda(m_Scene, m_CLI.stageArg);
+            m_PlayingWM = false;
+            isIvcStage = loaded && (m_CLI.stageArg.find("mohenjo") != std::string::npos ||
+                                    m_CLI.stageArg.find("ivc") != std::string::npos);
+        } else if (sceneLower == "pbr_showcase" || sceneLower == "showcase") {
+            loaded = BuiltinScenes::LoadPBRShowcase(m_Scene, BuiltinScenes::ResolveDefaultAssetsRoot());
+            stageLabel = "PBRShowcase";
+        } else if (sceneLower == "worldmodel_live") {
+            const bool hiFi = (m_CLI.regimeArg != "nominal");
+            loaded = m_WorldModel.InitLive(m_Scene, m_CLI.onnxArg, hiFi, 2026ULL);
+            m_PlayingWM = true;
+            stageLabel = "RoverPusher3D (Live)";
+        } else if (sceneLower == "hal_tejas_live" || sceneLower == "hal_tejas") {
+            const bool hiFi = (m_CLI.regimeArg != "nominal");
+            loaded = m_WorldModel.InitHalTejasLive(
+                m_Scene,
+                ResolveTejasOnnxPath(m_CLI.onnxArg, "hal_tejas_hifi_wm.onnx"),
+                ResolveTejasOnnxPath(m_CLI.pilotArg, "hal_tejas_pilot.onnx"),
+                hiFi,
+                2026ULL);
+            m_PlayingWM = true;
+            stageLabel = "HAL_Tejas_6DOF (Live)";
+        } else if (sceneLower == "worldmodel_replay") {
+            loaded = m_WorldModel.InitReplay(m_Scene, m_CLI.replayArg);
+            m_PlayingWM = false; // Accumulate clean high-SPP path-traced samples on target frame
+            stageLabel = "RoverPusher3D (Replay)";
+        } else {
+            loaded = BuiltinScenes::LoadCornellBox(m_Scene);
+            stageLabel = "CornellBox";
+        }
+
+        if (!loaded) {
+            Logger::Error("Studio", "Failed to load requested scene/stage");
+            return false;
+        }
+
+        if (m_CLI.stageArg.empty() && !isIvcStage) {
+            m_StageManager.CaptureStageFromScene(m_Scene, stageLabel);
+        }
+
+        if (m_CLI.solarHourArg.has_value()) {
+            m_Scene.environment.solar.enabled = true;
+            m_Scene.environment.solar.solarHour = *m_CLI.solarHourArg;
+            if (m_IvcEnv) {
+                m_IvcEnv->set_solar_hour(*m_CLI.solarHourArg);
+                m_IvcEnv->set_auto_advance_solar(false);
+                m_IvcAutoSolar = false;
+            }
+            m_Scene.MarkEnvironmentDirty();
+        }
+
+        const uint32_t initW = (GetWindow().GetWidth() > 0u) ? GetWindow().GetWidth() : m_CLI.width;
+        const uint32_t initH = (GetWindow().GetHeight() > 0u) ? GetWindow().GetHeight() : m_CLI.height;
+        m_Scene.camera.SetViewportSize(initW, initH);
+        m_ViewportRenderer = ViewportRenderer::Create(initW, initH, PathTracer::ResolveDefaultShadersDir());
+        if (!m_ViewportRenderer || !m_ViewportRenderer->IsValid()) {
+            Logger::Error("Studio", "Failed to create ViewportRenderer");
+            return false;
+        }
+
+        if (isIvcStage) {
+            m_IvcHotkeysEnabled = true;
+            if (m_CLI.presetArg >= 1u && m_CLI.presetArg <= 4u) {
+                ApplyIvcPreset(static_cast<int>(m_CLI.presetArg), /*respectExplicitMode=*/m_CLI.modeExplicit);
+            } else if (!m_CLI.modeExplicit) {
+                ApplyIvcPreset(1, /*respectExplicitMode=*/false);
+            }
+        }
+
+        if (!m_CLI.headless) {
+            // Resolve default stages & examples bookmark directories
+            std::error_code ec;
+            const std::filesystem::path exeDir = std::filesystem::path(m_CLI.layoutIniArg).parent_path();
+            m_StagesDir = (std::filesystem::is_directory(exeDir / "stages", ec))
+                ? (exeDir / "stages")
+                : (BuiltinScenes::ResolveDefaultAssetsRoot() / "stages");
+            const std::filesystem::path examplesDir = std::filesystem::is_directory(exeDir / "examples", ec)
+                ? (exeDir / "examples")
+                : std::filesystem::current_path(ec);
+            m_StageFileDialog.SetBookmarks(m_StagesDir, examplesDir, std::filesystem::current_path(ec));
+
+            // Auto-start Python State Bridge listener on configured host:port
+            m_StageManager.StartStateBridge(m_CLI.bridgeHostArg, m_CLI.bridgePort);
+
+            StageMenuCallbacks stageCb;
+            stageCb.onOpenUsda = [this]() {
+                m_StageFileDialog.OpenForLoad(m_StagesDir);
+            };
+            stageCb.onSaveUsda = [this]() {
+                std::string defName = m_StageManager.GetStageLabel();
+                if (defName.size() < 5 || defName.substr(defName.size() - 5) != ".usda") {
+                    defName = "viewport_stage.usda";
+                }
+                m_StageFileDialog.OpenForSave(m_StagesDir, defName);
+            };
+            stageCb.onCaptureFromViewport = [this]() {
+                m_StageManager.CaptureStageFromScene(m_Scene, "ViewportStage");
+                m_StagePanel.ClearSelection();
+            };
+            stageCb.onNewEmptyStage = [this]() {
+                m_PlayingWM = false;
+                m_StageManager.NewEmptyStage(m_Scene);
+                m_StagePanel.ClearSelection();
+            };
+            stageCb.onLoadSampleRoverArena = [this]() {
+                LoadUsdaIntoViewport(m_StagesDir / "rover_arena.usda");
+            };
+            stageCb.onLoadSampleZUpRobotics = [this]() {
+                LoadUsdaIntoViewport(m_StagesDir / "zup_robotics_test.usda");
+            };
+            stageCb.onLoadSampleHalTejasAirbase = [this]() {
+                LoadUsdaIntoViewport(m_StagesDir / "hal_tejas_airbase.usda");
+            };
+            stageCb.onLoadBuiltinHalTejasLive = [this]() {
+                const bool hiFi = (m_CLI.regimeArg != "nominal");
+                if (m_WorldModel.InitHalTejasLive(
+                        m_Scene,
+                        ResolveTejasOnnxPath(m_CLI.onnxArg, "hal_tejas_hifi_wm.onnx"),
+                        ResolveTejasOnnxPath(m_CLI.pilotArg, "hal_tejas_pilot.onnx"),
+                        hiFi,
+                        2026ULL)) {
+                    m_PlayingWM = true;
+                    m_StageManager.CaptureStageFromScene(m_Scene, "HAL_Tejas_6DOF (Live)");
+                    m_StagePanel.ClearSelection();
+                    m_Scene.camera.SetViewportSize(m_ViewportRenderer->GetWidth(), m_ViewportRenderer->GetHeight());
+                }
+            };
+            stageCb.onLoadBuiltinLiveWM = [this]() {
+                const bool hiFi = (m_CLI.regimeArg != "nominal");
+                if (m_WorldModel.InitLive(m_Scene, m_CLI.onnxArg, hiFi, 2026ULL)) {
+                    m_PlayingWM = true;
+                    m_StageManager.CaptureStageFromScene(m_Scene, "RoverPusher3D (Live)");
+                    m_StagePanel.ClearSelection();
+                    m_Scene.camera.SetViewportSize(m_ViewportRenderer->GetWidth(), m_ViewportRenderer->GetHeight());
+                }
+            };
+            stageCb.onLoadBuiltinCornell = [this]() {
+                m_PlayingWM = false;
+                if (BuiltinScenes::LoadCornellBox(m_Scene)) {
+                    m_StageManager.CaptureStageFromScene(m_Scene, "CornellBox");
+                    m_StagePanel.ClearSelection();
+                    m_Scene.camera.SetViewportSize(m_ViewportRenderer->GetWidth(), m_ViewportRenderer->GetHeight());
+                }
+            };
+            stageCb.isStateBridgeRunning = [this]() {
+                return m_StageManager.GetBridgeStatus().running;
+            };
+            stageCb.getStateBridgeEndpoint = [this]() {
+                const auto& st = m_StageManager.GetBridgeStatus();
+                return st.bindHost + ":" + std::to_string(st.port);
+            };
+            stageCb.onToggleStateBridge = [this](bool enable) {
+                if (enable) {
+                    m_StageManager.StartStateBridge(m_CLI.bridgeHostArg, m_CLI.bridgePort);
+                } else {
+                    m_StageManager.StopStateBridge();
+                }
+            };
+
+            if (!m_CLI.layoutIniArg.empty()) {
+                m_ImGui.SetIniFilePath(m_CLI.layoutIniArg);
+            }
+            m_ImGui.EnableDefaultStudioLayout(true);
+            m_ImGui.SetExitCallback([this]() { RequestExit(); });
+            m_ImGui.SetStageMenuCallbacks(std::move(stageCb));
+            if (m_CLI.resetLayout) {
+                m_ImGui.RequestResetLayout();
+            }
+            if (!m_ImGui.Init(GetWindow().GetNativeWindow())) {
+                Logger::Error("Studio", "Failed to initialize ImGuiLayer");
+                return false;
+            }
+        }
+
+        return GLCheck::VerifyCleanGLState("Studio_OnInit", { 0u, 0u, true, true });
+    }
+
+    void OnUpdate(float deltaTime) override {
+        using namespace RealityTransformer;
+
+        m_ElapsedWallSec += static_cast<double>(deltaTime);
+        m_LastFrameMs = deltaTime * 1000.0f;
+        m_LastFPS = (deltaTime > 1e-6f) ? (1.0f / deltaTime) : 0.0f;
+
+        if (Input::IsKeyDown(GLFW_KEY_ESCAPE) && !m_StageFileDialog.IsOpen()) {
+            RequestExit();
+            return;
+        }
+
+        if (!m_CLI.headless && !m_StageFileDialog.IsOpen()) {
+            Input::SetViewportHovered(m_ViewportPanel.IsHovered());
+            Input::SetViewportFocused(m_ViewportPanel.IsFocused());
+
+            const bool isTejasLive =
+                !m_StageManager.IsExternalUsdaActive() &&
+                m_WorldModel.GetMode() == WorldModelMode::LiveSimulation &&
+                m_WorldModel.GetSceneKind() == WorldModelSceneKind::HalTejasFlight3D;
+
+            // Hotkey L toggles Command Landing / Go-Around in HAL Tejas Live mode
+            const bool typingText = (ImGui::GetCurrentContext() != nullptr) && ImGui::GetIO().WantTextInput;
+            const bool lDown = !typingText && Input::IsKeyDown(GLFW_KEY_L);
+            if (isTejasLive && lDown && !m_PrevLandingHotkeyDown) {
+                m_WorldModel.SetLandingCommand(!m_WorldModel.IsLandingCommanded());
+            }
+            m_PrevLandingHotkeyDown = lDown;
+
+            // Hotkeys 1..4 switch Mohenjo-daro Camera & Inspection Presets
+            if (m_IvcHotkeysEnabled && !typingText) {
+                const std::array<int, 4> presetKeys = { GLFW_KEY_1, GLFW_KEY_2, GLFW_KEY_3, GLFW_KEY_4 };
+                for (size_t k = 0; k < presetKeys.size(); ++k) {
+                    const bool down = Input::IsKeyDown(presetKeys[k]);
+                    if (down && !m_PrevIvcPresetKeyDown[k]) {
+                        ApplyIvcPreset(static_cast<int>(k + 1), /*respectExplicitMode=*/false);
+                    }
+                    m_PrevIvcPresetKeyDown[k] = down;
+                }
+            }
+
+            if (isTejasLive && m_WorldModel.IsManualControl() && !typingText) {
+                const float pitch = (Input::IsKeyDown(GLFW_KEY_S) ? 1.0f : 0.0f) - (Input::IsKeyDown(GLFW_KEY_W) ? 1.0f : 0.0f);
+                const float roll = (Input::IsKeyDown(GLFW_KEY_D) ? 1.0f : 0.0f) - (Input::IsKeyDown(GLFW_KEY_A) ? 1.0f : 0.0f);
+                const float yaw = (Input::IsKeyDown(GLFW_KEY_E) ? 1.0f : 0.0f) - (Input::IsKeyDown(GLFW_KEY_Q) ? 1.0f : 0.0f);
+                const float thrDelta = ((Input::IsKeyDown(GLFW_KEY_LEFT_SHIFT) ? 1.0f : 0.0f) -
+                                        (Input::IsKeyDown(GLFW_KEY_LEFT_CONTROL) ? 1.0f : 0.0f)) * deltaTime * 0.8f;
+                m_WorldModel.SetManualFlightInputs(thrDelta, pitch, roll, yaw);
+            } else if (!m_IvcCameraLocked &&
+                       (!isTejasLive || m_WorldModel.GetFlightCameraMode() == FlightCameraMode::FreeFly) &&
+                       (m_ViewportPanel.IsHovered() || m_ViewportPanel.IsFocused() || Input::IsCursorCaptured())) {
+                m_Scene.camera.UpdateFromInput(deltaTime, true);
+                if (m_IvcStreetWalkMode) {
+                    glm::vec3 pos = m_Scene.camera.GetPosition();
+                    pos.y = SampleMohenjoDaroGroundY(pos.x, pos.z) + 1.72f;
+                    m_Scene.camera.SetPosition(pos);
+                }
+            }
+        }
+
+        if (m_IvcEnv && !m_StageManager.GetBridgeStatus().activeStream) {
+            m_Scene.environment.solar.elapsedTimeSec = static_cast<float>(m_ElapsedWallSec);
+            if (!m_IvcPaused) {
+                StepIvcLiveSimulation(deltaTime);
+            }
+        } else if (m_Scene.environment.solar.enabled) {
+            m_Scene.environment.solar.elapsedTimeSec = static_cast<float>(m_ElapsedWallSec);
+        }
+
+        if (m_PlayingWM && !m_StageManager.IsExternalUsdaActive() &&
+            m_WorldModel.GetMode() == WorldModelMode::LiveSimulation) {
+            m_WorldModel.StepLive(m_Scene);
+            m_StageManager.SyncLiveTransformsFromScene(m_Scene);
+        }
+
+        if (!m_StageManager.IsExternalUsdaActive() &&
+            m_WorldModel.GetMode() == WorldModelMode::LiveSimulation &&
+            m_WorldModel.GetSceneKind() == WorldModelSceneKind::HalTejasFlight3D) {
+            m_WorldModel.UpdateFlightCamera(m_Scene, deltaTime);
+        }
+
+        if (!m_CLI.headless) {
+            m_StageManager.PollStateBridge(m_Scene, m_ElapsedWallSec);
+        }
+    }
+
+    void OnRender() override {
+        using namespace RealityTransformer;
+
+        if (!m_ViewportRenderer) {
+            return;
+        }
+
+        if (m_CLI.headless) {
+            m_ViewportRenderer->Render(m_Scene, m_RenderMode, m_PTSettings);
+            return;
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glClearColor(0.06f, 0.07f, 0.09f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        m_ImGui.BeginFrame();
+        m_ImGui.BeginDockSpace();
+
+        m_ControlsPanel.OnImGuiRender(m_RenderMode, m_PTSettings);
+        m_MaterialPanel.OnImGuiRender(m_Scene);
+        m_TelemetryPanel.OnImGuiRender(m_ViewportRenderer->GetPathTracerStats(), m_LastFrameMs, m_LastFPS);
+        m_WorldModelPanel.OnImGuiRender(m_WorldModel, m_Scene, m_PlayingWM);
+        if (m_IvcHotkeysEnabled || m_Scene.environment.solar.enabled) {
+            RenderIvcHarappanPanel();
+        }
+
+        PoseDriveOwner driveOwner = PoseDriveOwner::User;
+        if (m_StageManager.GetBridgeStatus().activeStream) {
+            driveOwner = PoseDriveOwner::PythonStateBridge;
+        } else if (m_IvcEnv && !m_IvcPaused) {
+            driveOwner = PoseDriveOwner::JoltSimulation;
+        } else if (m_PlayingWM && !m_StageManager.IsExternalUsdaActive() &&
+                   m_WorldModel.GetMode() == WorldModelMode::LiveSimulation) {
+            driveOwner = PoseDriveOwner::JoltSimulation;
+        }
+        m_StagePanel.OnImGuiRender(m_StageManager, m_Scene, driveOwner, [this](int32_t matIdx) {
+            m_MaterialPanel.SetSelectedMaterialIndex(matIdx);
+            ImGui::SetWindowFocus("Material Editor");
+        });
+
+        std::filesystem::path chosenPath;
+        StageDialogMode completedMode = StageDialogMode::None;
+        if (m_StageFileDialog.OnImGuiRender(chosenPath, completedMode)) {
+            if (completedMode == StageDialogMode::OpenUsda) {
+                LoadUsdaIntoViewport(chosenPath);
+            } else if (completedMode == StageDialogMode::SaveUsda) {
+                m_StageManager.SaveStageToUsda(m_Scene, chosenPath);
+            }
+        }
+
+        m_ViewportPanel.OnImGuiRender(m_ViewportRenderer->GetDisplayTextureID());
+        const uint32_t vpW = m_ViewportPanel.GetWidth();
+        const uint32_t vpH = m_ViewportPanel.GetHeight();
+        if (vpW > 0u && vpH > 0u) {
+            m_ViewportRenderer->Resize(vpW, vpH);
+            m_Scene.camera.SetViewportSize(vpW, vpH);
+        }
+
+        m_ViewportRenderer->Render(m_Scene, m_RenderMode, m_PTSettings);
+
+        m_ImGui.EndDockSpace();
+        m_ImGui.EndFrame();
+    }
+
+    void OnShutdown() override {
+        using namespace RealityTransformer;
+
+        m_StageManager.StopStateBridge();
+
+        if (!m_CLI.screenshotArg.empty() && m_ViewportRenderer && m_ViewportRenderer->IsValid()) {
+            const uint32_t texId = m_ViewportRenderer->GetDisplayTextureID();
+            const int w = static_cast<int>(m_ViewportRenderer->GetWidth());
+            const int h = static_cast<int>(m_ViewportRenderer->GetHeight());
+            if (WriteTexturePPMTopDown(m_CLI.screenshotArg, texId, w, h)) {
+                Logger::Info("Studio", "Exported screenshot: " + m_CLI.screenshotArg);
+            } else {
+                Logger::Error("Studio", "Failed to export screenshot: " + m_CLI.screenshotArg);
+            }
+        }
+
+        m_ImGui.Shutdown();
+        m_ViewportRenderer.reset();
+        m_Scene.Clear();
+        GLCheck::VerifyCleanGLState("Studio_OnShutdown", { 0u, 0u, true, true });
+    }
+
+private:
+    std::filesystem::path ResolveTejasOnnxPath(const std::string& explicitArg, const std::string& defaultName) const {
+        std::error_code ec;
+        if (!explicitArg.empty() && std::filesystem::exists(explicitArg, ec)) {
+            // Avoid accidentally feeding a RoverPusher3D model into HAL Tejas when switching from Stage menu
+            const std::string fname = std::filesystem::path(explicitArg).filename().string();
+            if (fname.find("tejas") != std::string::npos || fname.find("Tejas") != std::string::npos) {
+                return explicitArg;
+            }
+        }
+        const std::filesystem::path exeDir = std::filesystem::path(m_CLI.layoutIniArg).parent_path();
+        const std::array<std::filesystem::path, 3> candidates = {
+            exeDir / "examples" / defaultName,
+            std::filesystem::current_path(ec) / "build" / "bin" / "examples" / defaultName,
+            std::filesystem::current_path(ec) / "runs" / "hal_tejas" / defaultName
+        };
+        for (const auto& c : candidates) {
+            if (!c.empty() && std::filesystem::exists(c, ec)) {
+                return c;
+            }
+        }
+        return {};
+    }
+
+    void LoadUsdaIntoViewport(const std::filesystem::path& path) {
+        m_PlayingWM = false;
+        m_IvcEnv.reset();
+        m_IvcPolicy.reset();
+        if (m_StageManager.LoadStageFromUsda(m_Scene, path)) {
+            m_StagePanel.ClearSelection();
+            m_IvcHotkeysEnabled = (path.string().find("mohenjo") != std::string::npos ||
+                                   path.string().find("ivc") != std::string::npos);
+            if (m_ViewportRenderer) {
+                m_Scene.camera.SetViewportSize(m_ViewportRenderer->GetWidth(), m_ViewportRenderer->GetHeight());
+            }
+        }
+    }
+
+    std::filesystem::path ResolveIvcStagePath(const std::string& explicitStage) const {
+        std::error_code ec;
+        if (!explicitStage.empty() && std::filesystem::exists(explicitStage, ec)) {
+            return explicitStage;
+        }
+        const std::filesystem::path exeDir = std::filesystem::path(m_CLI.layoutIniArg).parent_path();
+        const std::array<std::filesystem::path, 4> candidates = {
+            std::filesystem::current_path(ec) / "scenes" / "mohenjo_daro_v1.usda",
+            exeDir / "scenes" / "mohenjo_daro_v1.usda",
+            exeDir.parent_path() / "scenes" / "mohenjo_daro_v1.usda",
+            exeDir.parent_path().parent_path() / "scenes" / "mohenjo_daro_v1.usda"
+        };
+        for (const auto& c : candidates) {
+            if (!c.empty() && std::filesystem::exists(c, ec)) {
+                return c;
+            }
+        }
+        return {};
+    }
+
+    std::filesystem::path ResolveIvcPolicyOnnxPath() const {
+        std::error_code ec;
+        if (!m_CLI.onnxArg.empty() && std::filesystem::exists(m_CLI.onnxArg, ec)) {
+            return m_CLI.onnxArg;
+        }
+        const std::filesystem::path exeDir = std::filesystem::path(m_CLI.layoutIniArg).parent_path();
+        const std::array<std::filesystem::path, 3> candidates = {
+            std::filesystem::current_path(ec) / "assets" / "ivc" / "models" / "ivc_logistics_policy.onnx",
+            exeDir / "assets" / "ivc" / "models" / "ivc_logistics_policy.onnx",
+            exeDir.parent_path().parent_path() / "assets" / "ivc" / "models" / "ivc_logistics_policy.onnx"
+        };
+        for (const auto& c : candidates) {
+            if (!c.empty() && std::filesystem::exists(c, ec)) {
+                return c;
+            }
+        }
+        return {};
+    }
+
+    static float SampleMohenjoDaroGroundY(float x, float z) noexcept {
+        if (x >= -184.0f && x <= -66.0f && z >= -136.0f && z <= 136.0f) {
+            return 7.52f;
+        }
+        if (x >= -66.0f && x <= -23.0f && std::abs(z) <= 5.2f) {
+            const float u = std::clamp((-23.0f - x) / 43.0f, 0.0f, 1.0f);
+            return 0.25f + u * 7.25f;
+        }
+        const float nx = std::clamp((240.0f - x) / 270.0f, 0.0f, 1.0f);
+        const float nz = std::clamp((210.0f - z) / 420.0f, 0.0f, 1.0f);
+        return 0.28f * nx + 0.28f * nz;
+    }
+
+    void InitIvcLiveSimulation() {
+        m_IvcEnv = std::make_unique<rt::IvcMohenjoDaroEnv>(rt::PhysicsRegimeConfig::make_high_fidelity(false));
+        m_IvcObs.assign(static_cast<size_t>(rt::IvcMohenjoDaroEnv::kObsDim), 0.0f);
+        m_IvcAct.assign(static_cast<size_t>(rt::IvcMohenjoDaroEnv::kActDim), 0.0f);
+        m_IvcEnv->reset(2500ULL, m_IvcObs);
+
+        m_IvcCartEntities.assign(static_cast<size_t>(rt::IvcMohenjoDaroEnv::kNumCarts), -1);
+        m_IvcWheelEntities.assign(static_cast<size_t>(rt::IvcMohenjoDaroEnv::kNumWheels), -1);
+        m_IvcZebuEntities.assign(static_cast<size_t>(rt::IvcMohenjoDaroEnv::kNumCarts), -1);
+        m_IvcCitizenEntities.assign(static_cast<size_t>(rt::IvcMohenjoDaroEnv::kNumCitizens), -1);
+
+        char buf[96]{};
+        for (int i = 0; i < rt::IvcMohenjoDaroEnv::kNumCarts; ++i) {
+            std::snprintf(buf, sizeof(buf), "/World/DynamicAgents/Cart_%02d", i);
+            m_IvcCartEntities[static_cast<size_t>(i)] = m_StageManager.FindSceneEntityIndexByPath(buf);
+            std::snprintf(buf, sizeof(buf), "/World/DynamicAgents/Zebu_%02d", i);
+            m_IvcZebuEntities[static_cast<size_t>(i)] = m_StageManager.FindSceneEntityIndexByPath(buf);
+        }
+        for (int i = 0; i < rt::IvcMohenjoDaroEnv::kNumWheels; ++i) {
+            std::snprintf(buf, sizeof(buf), "/World/DynamicAgents/Wheel_%02d", i);
+            m_IvcWheelEntities[static_cast<size_t>(i)] = m_StageManager.FindSceneEntityIndexByPath(buf);
+        }
+        for (int i = 0; i < rt::IvcMohenjoDaroEnv::kNumCitizens; ++i) {
+            std::snprintf(buf, sizeof(buf), "/World/DynamicAgents/Citizen_%03d", i);
+            m_IvcCitizenEntities[static_cast<size_t>(i)] = m_StageManager.FindSceneEntityIndexByPath(buf);
+        }
+
+        const std::filesystem::path policyPath = ResolveIvcPolicyOnnxPath();
+        if (!policyPath.empty()) {
+            try {
+                auto runner = std::make_unique<rt::OnnxPolicyRunner>(policyPath.string(), 2);
+                if (runner->obs_dim() == static_cast<size_t>(rt::IvcMohenjoDaroEnv::kObsDim) &&
+                    runner->act_dim() == static_cast<size_t>(rt::IvcMohenjoDaroEnv::kActDim)) {
+                    m_IvcPolicy = std::move(runner);
+                    RealityTransformer::Logger::Info("Studio", "Loaded Harappan ONNX logistics policy: " + policyPath.string());
+                }
+            } catch (const std::exception& ex) {
+                RealityTransformer::Logger::Warn("Studio", std::string("IVC ONNX policy skipped: ") + ex.what());
+            }
+        }
+
+        m_Scene.environment.solar.enabled = true;
+        m_Scene.environment.solar.solarHour = m_IvcEnv->solar_hour();
+        SyncIvcEntitiesFromEnv(/*markPathTracerDirty=*/true);
+    }
+
+    void SyncIvcEntitiesFromEnv(bool markPathTracerDirty) {
+        if (!m_IvcEnv) {
+            return;
+        }
+        const float* carts = m_IvcEnv->cart_states_data();
+        for (int i = 0; i < rt::IvcMohenjoDaroEnv::kNumCarts; ++i) {
+            const int32_t entIdx = m_IvcCartEntities[static_cast<size_t>(i)];
+            if (entIdx >= 0 && static_cast<size_t>(entIdx) < m_Scene.entities.size()) {
+                const float* c = carts + static_cast<size_t>(i) * 13u;
+                auto& tr = m_Scene.entities[static_cast<size_t>(entIdx)].transform;
+                tr.SetPosition(glm::vec3(c[0], c[1], c[2]));
+                tr.SetRotation(glm::quat(c[6], c[3], c[4], c[5]));
+            }
+        }
+
+        const float* wheels = m_IvcEnv->wheel_poses_data();
+        for (int i = 0; i < rt::IvcMohenjoDaroEnv::kNumWheels; ++i) {
+            const int32_t entIdx = m_IvcWheelEntities[static_cast<size_t>(i)];
+            if (entIdx >= 0 && static_cast<size_t>(entIdx) < m_Scene.entities.size()) {
+                const float* w = wheels + static_cast<size_t>(i) * 7u;
+                auto& tr = m_Scene.entities[static_cast<size_t>(entIdx)].transform;
+                tr.SetPosition(glm::vec3(w[0], w[1], w[2]));
+                tr.SetRotation(glm::quat(w[6], w[3], w[4], w[5]));
+            }
+        }
+
+        const float* zebus = m_IvcEnv->zebu_poses_data();
+        for (int i = 0; i < rt::IvcMohenjoDaroEnv::kNumCarts; ++i) {
+            const int32_t entIdx = m_IvcZebuEntities[static_cast<size_t>(i)];
+            if (entIdx >= 0 && static_cast<size_t>(entIdx) < m_Scene.entities.size()) {
+                const float* z = zebus + static_cast<size_t>(i) * 7u;
+                auto& tr = m_Scene.entities[static_cast<size_t>(entIdx)].transform;
+                tr.SetPosition(glm::vec3(z[0], z[1], z[2]));
+                tr.SetRotation(glm::quat(z[6], z[3], z[4], z[5]));
+            }
+        }
+
+        const float* citizens = m_IvcEnv->citizen_data();
+        for (int i = 0; i < rt::IvcMohenjoDaroEnv::kNumCitizens; ++i) {
+            const int32_t entIdx = m_IvcCitizenEntities[static_cast<size_t>(i)];
+            if (entIdx >= 0 && static_cast<size_t>(entIdx) < m_Scene.entities.size()) {
+                const float* p = citizens + static_cast<size_t>(i) * 6u;
+                auto& tr = m_Scene.entities[static_cast<size_t>(entIdx)].transform;
+                tr.SetPosition(glm::vec3(p[0], p[1], p[2]));
+                const float halfYaw = (p[3] + 3.14159265f) * 0.5f;
+                tr.SetRotation(glm::quat(std::cos(halfYaw), 0.0f, std::sin(halfYaw), 0.0f));
+            }
+        }
+
+        if (markPathTracerDirty) {
+            m_Scene.MarkGeometryDirty();
+        }
+    }
+
+    void StepIvcLiveSimulation(float deltaTime) {
+        if (!m_IvcEnv) {
+            return;
+        }
+        const float dt = m_IvcEnv->spec().dt_sec;
+        m_IvcStepAccumulator += std::clamp(deltaTime, 0.0f, 0.08f);
+        int substeps = 0;
+        while (m_IvcStepAccumulator >= dt && substeps < 3) {
+            if (m_IvcPolicy) {
+                m_IvcAct = m_IvcPolicy->act(m_IvcObs);
+            } else {
+                std::fill(m_IvcAct.begin(), m_IvcAct.end(), 0.0f);
+            }
+            m_IvcEnv->step(m_IvcAct, m_IvcObs);
+            m_IvcStepAccumulator -= dt;
+            ++substeps;
+        }
+        if (substeps == 0 && m_CLI.headless) {
+            // In deterministic headless benchmark runs where deltaTime may be tiny on frame 0..N, advance 1 physics step
+            if (m_IvcPolicy) {
+                m_IvcAct = m_IvcPolicy->act(m_IvcObs);
+            } else {
+                std::fill(m_IvcAct.begin(), m_IvcAct.end(), 0.0f);
+            }
+            m_IvcEnv->step(m_IvcAct, m_IvcObs);
+            substeps = 1;
+        }
+        if (substeps > 0) {
+            m_Scene.environment.solar.solarHour = m_IvcEnv->solar_hour();
+            const bool needPTRebuild = (m_RenderMode != RealityTransformer::RenderMode::RasterPBR);
+            SyncIvcEntitiesFromEnv(needPTRebuild);
+        }
+    }
+
+    void ApplyIvcPreset(int presetId, bool respectExplicitMode) {
+        using RealityTransformer::RenderMode;
+        m_ActiveIvcPreset = presetId;
+
+        if (presetId == 1) {
+            if (!respectExplicitMode) {
+                m_RenderMode = RenderMode::RasterPBR;
+            }
+            m_IvcCameraLocked = false;
+            m_IvcStreetWalkMode = false;
+            m_IvcPaused = false;
+            m_Scene.camera.SetNearFar(0.05f, 2500.0f);
+            m_Scene.camera.SetFovDegrees(48.0f);
+            m_Scene.camera.SetMoveSpeed(18.0f);
+            m_Scene.camera.LookAt(glm::vec3(-28.0f, 54.0f, 138.0f), glm::vec3(-34.0f, 5.0f, -18.0f));
+        } else if (presetId == 2) {
+            if (!respectExplicitMode) {
+                m_RenderMode = RenderMode::RasterPBR;
+            }
+            m_IvcCameraLocked = false;
+            m_IvcStreetWalkMode = true;
+            m_IvcPaused = false;
+            m_Scene.camera.SetNearFar(0.05f, 2000.0f);
+            m_Scene.camera.SetFovDegrees(52.0f);
+            m_Scene.camera.SetMoveSpeed(4.2f);
+            const float gy = SampleMohenjoDaroGroundY(43.2f, -44.0f);
+            m_Scene.camera.LookAt(glm::vec3(43.2f, gy + 1.72f, -44.0f), glm::vec3(46.2f, gy + 1.35f, -72.0f));
+        } else if (presetId == 3) {
+            if (!respectExplicitMode) {
+                m_RenderMode = RenderMode::PathTraced;
+            }
+            m_PTSettings.enableDenoiser = false;
+            m_IvcCameraLocked = true;
+            m_IvcStreetWalkMode = false;
+            m_IvcPaused = true;
+            m_Scene.camera.SetNearFar(0.05f, 1500.0f);
+            m_Scene.camera.SetFovDegrees(48.0f);
+            m_Scene.camera.LookAt(glm::vec3(-116.2f, 10.35f, -38.2f), glm::vec3(-118.3f, 6.45f, -47.2f));
+            m_Scene.MarkGeometryDirty();
+            m_Scene.MarkEnvironmentDirty();
+            if (m_ViewportRenderer) {
+                m_ViewportRenderer->ResetAccumulation();
+            }
+        } else if (presetId == 4) {
+            if (!respectExplicitMode) {
+                m_RenderMode = RenderMode::PathTraced;
+            }
+            m_PTSettings.enableDenoiser = false;
+            m_IvcCameraLocked = true;
+            m_IvcStreetWalkMode = false;
+            m_IvcPaused = true;
+            if (!m_CLI.solarHourArg.has_value()) {
+                m_Scene.environment.solar.solarHour = 14.35f;
+                if (m_IvcEnv) {
+                    m_IvcEnv->set_solar_hour(14.35f);
+                }
+            }
+            m_Scene.camera.SetNearFar(0.004f, 600.0f);
+            m_Scene.camera.SetFovDegrees(34.0f);
+            m_Scene.camera.LookAt(glm::vec3(-101.483f, 8.631f, -45.957f), glm::vec3(-101.500f, 8.558f, -46.000f));
+            m_Scene.MarkGeometryDirty();
+            m_Scene.MarkEnvironmentDirty();
+            if (m_ViewportRenderer) {
+                m_ViewportRenderer->ResetAccumulation();
+            }
+        }
+    }
+
+    void RenderIvcHarappanPanel() {
+        if (!ImGui::Begin("Mohenjo-daro Simulation & Solar Ephemeris (27.3N)")) {
+            ImGui::End();
+            return;
+        }
+
+        ImGui::TextColored(ImVec4(0.92f, 0.76f, 0.42f, 1.0f), "Mature Harappan Phase (c. 2500 BCE)");
+        ImGui::Separator();
+
+        ImGui::TextUnformatted("Camera & Photomode Hotkeys [1-4]:");
+        const std::array<const char*, 4> labels = {
+            "[1] Citadel & Lower Town Free-Fly (PBR)",
+            "[2] First Street Citizen Walk (PBR)",
+            "[3] Great Bath Path-Traced Photomode",
+            "[4] Pashupati Steatite Seal Inspector (PT)"
+        };
+        for (int p = 1; p <= 4; ++p) {
+            const bool active = (m_ActiveIvcPreset == p);
+            if (active) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.68f, 0.42f, 0.18f, 1.0f));
+            }
+            if (ImGui::Button(labels[static_cast<size_t>(p - 1)], ImVec2(-1.0f, 0.0f))) {
+                ApplyIvcPreset(p, /*respectExplicitMode=*/false);
+            }
+            if (active) {
+                ImGui::PopStyleColor();
+            }
+        }
+
+        ImGui::Separator();
+        auto& solar = m_Scene.environment.solar;
+        if (ImGui::Checkbox("Enable 27.32N Sindh Solar Ephemeris", &solar.enabled)) {
+            m_Scene.MarkEnvironmentDirty();
+        }
+        if (ImGui::SliderFloat("Solar Hour (Local)", &solar.solarHour, 4.5f, 19.5f, "%.2f h")) {
+            if (m_IvcEnv) {
+                m_IvcEnv->set_solar_hour(solar.solarHour);
+            }
+            m_Scene.MarkEnvironmentDirty();
+            if (m_ViewportRenderer) {
+                m_ViewportRenderer->ResetAccumulation();
+            }
+        }
+        if (m_IvcEnv && ImGui::Checkbox("Auto-Advance Harappan Daily Cycle", &m_IvcAutoSolar)) {
+            m_IvcEnv->set_auto_advance_solar(m_IvcAutoSolar);
+        }
+        if (ImGui::SliderFloat("Alluvial Dust-Haze", &solar.hazeDensity, 0.0f, 0.0025f, "%.5f")) {
+            m_Scene.MarkEnvironmentDirty();
+        }
+        if (ImGui::SliderFloat("Turbidity", &solar.dustTurbidity, 0.2f, 3.0f, "%.2f")) {
+            m_Scene.MarkEnvironmentDirty();
+        }
+
+        if (m_IvcEnv) {
+            ImGui::Separator();
+            if (ImGui::Checkbox("Pause Jolt Carts & Crowd (Photomode Lock)", &m_IvcPaused)) {
+                if (m_RenderMode != RealityTransformer::RenderMode::RasterPBR) {
+                    m_Scene.MarkGeometryDirty();
+                    if (m_ViewportRenderer) m_ViewportRenderer->ResetAccumulation();
+                }
+            }
+            ImGui::Checkbox("Lock Camera Transform", &m_IvcCameraLocked);
+            ImGui::Text("Policy Driver: %s", m_IvcPolicy ? "PyTorch->ONNX Harappan Logistics" : "Jolt Pure-Pursuit Autopilot");
+            ImGui::Text("Wheeled Bullock Carts: %d (28 Jolt Hinge Wheels)", rt::IvcMohenjoDaroEnv::kNumCarts);
+
+            int dawnCnt = 0, middayCnt = 0, duskCnt = 0;
+            const float* cit = m_IvcEnv->citizen_data();
+            for (int i = 0; i < rt::IvcMohenjoDaroEnv::kNumCitizens; ++i) {
+                const int role = static_cast<int>(std::lround(cit[static_cast<size_t>(i) * 6u + 5u]));
+                if (role == 0) ++dawnCnt;
+                else if (role == 1) ++middayCnt;
+                else ++duskCnt;
+            }
+            ImGui::Text("Citizens (%d): Wells/Bath=%d | Trade=%d | Home=%d",
+                rt::IvcMohenjoDaroEnv::kNumCitizens, dawnCnt, middayCnt, duskCnt);
+        }
+
+        ImGui::End();
+    }
+
+    CLIOptions m_CLI;
+    RealityTransformer::Scene m_Scene;
+    RealityTransformer::WorldModelBridge m_WorldModel;
+    RealityTransformer::StageManager m_StageManager;
+    std::optional<RealityTransformer::ViewportRenderer> m_ViewportRenderer;
+
+    RealityTransformer::ImGuiLayer m_ImGui;
+    RealityTransformer::ViewportPanel m_ViewportPanel;
+    RealityTransformer::ControlsPanel m_ControlsPanel;
+    RealityTransformer::MaterialEditorPanel m_MaterialPanel;
+    RealityTransformer::TelemetryPanel m_TelemetryPanel;
+    RealityTransformer::WorldModelPanel m_WorldModelPanel;
+    RealityTransformer::StagePanel m_StagePanel;
+    RealityTransformer::StageFileDialog m_StageFileDialog;
+    std::filesystem::path m_StagesDir;
+
+    RealityTransformer::RenderMode m_RenderMode = RealityTransformer::RenderMode::PathTraced;
+    RealityTransformer::PathTracerSettings m_PTSettings{};
+    bool m_PlayingWM = false;
+    bool m_PrevLandingHotkeyDown = false;
+    double m_ElapsedWallSec = 0.0;
+    float m_LastFrameMs = 16.67f;
+    float m_LastFPS = 60.0f;
+
+    // Mature Harappan Mohenjo-daro Live Simulation & Hotkey Preset State
+    std::unique_ptr<rt::IvcMohenjoDaroEnv> m_IvcEnv;
+    std::unique_ptr<rt::OnnxPolicyRunner> m_IvcPolicy;
+    std::vector<float> m_IvcObs;
+    std::vector<float> m_IvcAct;
+    std::vector<int32_t> m_IvcCartEntities;
+    std::vector<int32_t> m_IvcWheelEntities;
+    std::vector<int32_t> m_IvcZebuEntities;
+    std::vector<int32_t> m_IvcCitizenEntities;
+    std::array<bool, 4> m_PrevIvcPresetKeyDown{ false, false, false, false };
+    float m_IvcStepAccumulator = 0.0f;
+    int m_ActiveIvcPreset = 1;
+    bool m_IvcHotkeysEnabled = false;
+    bool m_IvcCameraLocked = false;
+    bool m_IvcStreetWalkMode = false;
+    bool m_IvcPaused = false;
+    bool m_IvcAutoSolar = true;
+};
+
+} // namespace
+
+int main(int argc, char** argv) {
+    CLIOptions opts = ParseCLI(argc, argv);
+    if (opts.parseError) {
+        std::cerr << "Error: " << opts.errorMsg << "\n\n";
+        PrintUsage();
+        return 1;
+    }
+    if (opts.showHelp) {
+        PrintUsage();
+        return 0;
+    }
+    if (opts.verifyOnly) {
+        return RunVerifyOnly(opts);
+    }
+
+    if (!opts.headless && opts.layoutIniArg.empty()) {
+        std::error_code ec;
+        std::filesystem::path exePath = (argc > 0 && argv[0] != nullptr)
+            ? std::filesystem::weakly_canonical(std::filesystem::path(argv[0]), ec)
+            : std::filesystem::path{};
+        if (!ec && exePath.has_parent_path()) {
+            opts.layoutIniArg = (exePath.parent_path() / "studio_layout.ini").string();
+        } else {
+            opts.layoutIniArg = "studio_layout.ini";
+        }
+    }
+
+    RealityTransformer::ApplicationConfig config;
+    config.window.title = "";
+    const bool interactiveDefaultSize = !opts.headless && !opts.widthExplicit && !opts.heightExplicit;
+    config.window.width = interactiveDefaultSize ? 1600u : opts.width;
+    config.window.height = interactiveDefaultSize ? 900u : opts.height;
+    config.window.maximized = interactiveDefaultSize;
+    config.window.visible = opts.forceVisible || !opts.headless;
+    config.window.vsync = !opts.headless;
+    config.window.debugContext = true;
+    config.maxFrames = opts.maxFrames;
+
+    StudioApplication app(std::move(config), opts);
+    return app.Run();
+}
