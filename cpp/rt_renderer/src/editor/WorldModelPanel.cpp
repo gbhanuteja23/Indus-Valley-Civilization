@@ -34,11 +34,104 @@ ImVec4 FlightPhaseColor(int phase) {
 
 } // namespace
 
-bool WorldModelPanel::OnImGuiRender(WorldModelBridge& bridge, Scene& scene, bool& playing) {
+bool WorldModelPanel::OnImGuiRender(
+    WorldModelBridge& bridge,
+    Scene& scene,
+    bool& playing,
+    const IvcWorldModelUIState* ivcState) {
     bool mutated = false;
     if (!ImGui::Begin("World Model Studio")) {
         ImGui::End();
         return false;
+    }
+
+    if (ivcState != nullptr && ivcState->active) {
+        ImGui::Text("Mode: Mohenjo-daro Urban Logistics (Jolt + ONNX)");
+        ImGui::Text("Step: %llu (t = %.2f s | %.2f h)",
+            static_cast<unsigned long long>(ivcState->stepIndex),
+            ivcState->simTimeSec,
+            ivcState->solarHour);
+
+        const float h = ivcState->solarHour;
+        if (h >= 5.5f && h < 9.5f) {
+            ImGui::TextColored(ImVec4(0.38f, 0.86f, 0.98f, 1.0f), "Phase: DAWN WELLS & GREAT BATH");
+        } else if (h >= 9.5f && h < 16.5f) {
+            ImGui::TextColored(ImVec4(0.32f, 0.96f, 0.54f, 1.0f), "Phase: MIDDAY AVENUE TRADE & GRANARY");
+        } else if (h >= 16.5f && h < 19.2f) {
+            ImGui::TextColored(ImVec4(1.00f, 0.72f, 0.24f, 1.0f), "Phase: DUSK COURTYARD RETURN");
+        } else {
+            ImGui::TextColored(ImVec4(0.66f, 0.78f, 1.00f, 1.0f), "Phase: LUNAR NIGHT WATCH & OIL LAMPS");
+        }
+        ImGui::Separator();
+
+        const bool isPaused = (ivcState->paused != nullptr) ? (*ivcState->paused) : false;
+        if (ImGui::Button(isPaused ? "Play (P)" : "Pause (P)")) {
+            if (ivcState->paused != nullptr) {
+                *ivcState->paused = !isPaused;
+                mutated = true;
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Step +1 (N)")) {
+            if (ivcState->paused != nullptr) {
+                *ivcState->paused = true;
+            }
+            if (ivcState->onStepOnce) {
+                ivcState->onStepOnce();
+                mutated = true;
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Reset")) {
+            if (ivcState->onResetEpisode) {
+                ivcState->onResetEpisode();
+                mutated = true;
+            }
+        }
+
+        if (ivcState->reanchorHorizon != nullptr) {
+            const float lblW = std::min(
+                ImGui::CalcTextSize("WM Rollout Horizon").x + 12.0f,
+                ImGui::GetContentRegionAvail().x * 0.52f);
+            ImGui::PushItemWidth(-lblW);
+            ImGui::SliderInt("WM Rollout Horizon", ivcState->reanchorHorizon, 5, 60, "%d steps");
+            ImGui::PopItemWidth();
+        }
+
+        ImGui::Separator();
+        ImGui::TextColored(
+            ivcState->policyLoaded ? ImVec4(0.32f, 0.94f, 0.52f, 1.0f) : ImVec4(0.95f, 0.65f, 0.25f, 1.0f),
+            "ONNX Policy: %s",
+            ivcState->policyLoaded ? "ivc_logistics_policy.onnx [ACTIVE]" : "Jolt Pure-Pursuit Fallback");
+        ImGui::TextColored(
+            ivcState->worldModelLoaded ? ImVec4(0.32f, 0.94f, 0.52f, 1.0f) : ImVec4(0.75f, 0.75f, 0.75f, 1.0f),
+            "ONNX World Model: %s",
+            ivcState->worldModelLoaded ? "ivc_crowd_dynamics_wm.onnx [ACTIVE]" : "Offline / Not Loaded");
+        if (ivcState->policyLoaded || ivcState->worldModelLoaded) {
+            ImGui::Text("ONNX CPU Time:   Policy %.3f ms | WM %.3f ms",
+                ivcState->policyLatencyMs,
+                ivcState->wmLatencyMs);
+        }
+        if (ivcState->worldModelLoaded) {
+            ImGui::Text("WM State Drift:  %.4f (130-D L2)", ivcState->wmRolloutDriftL2);
+            ImGui::Text("Epistemic Std:   %.5f", ivcState->wmEpistemicStd);
+            ImGui::Text("Reward (GT/WM):  %.3f / %.3f", ivcState->gtReward, ivcState->predReward);
+        }
+
+        ImGui::Separator();
+        const int hauling = std::max(0, ivcState->numCarts - ivcState->yieldedCarts);
+        ImGui::Text("Bullock Carts:   %d Hauling | %d Yielding", hauling, ivcState->yieldedCarts);
+        ImGui::Text("Ped Clearance:   %.2f m | Max Curb Err: %.2f m",
+            ivcState->minCartCitizenClearanceM,
+            ivcState->maxRoadLateralErrorM);
+        ImGui::Text("Citizens (%d):  Wells %d | Trade %d | Home %d",
+            ivcState->numCitizens,
+            ivcState->dawnCount,
+            ivcState->middayCount,
+            ivcState->duskCount);
+
+        ImGui::End();
+        return mutated;
     }
 
     const auto mode = bridge.GetMode();

@@ -43,6 +43,16 @@ public:
     void set_solar_hour(float hour) noexcept;
     void set_auto_advance_solar(bool enabled) noexcept { auto_solar_ = enabled; }
     [[nodiscard]] uint64_t step_count() const noexcept { return step_count_; }
+    [[nodiscard]] int yielded_carts_count() const noexcept { return yielded_carts_count_; }
+    [[nodiscard]] float min_cart_citizen_clearance_m() const noexcept { return min_cart_citizen_clearance_m_; }
+    [[nodiscard]] float max_road_lateral_error_m() const noexcept { return max_road_lateral_error_m_; }
+
+    // Optional interactive player avatar pose so carts & 220 citizens yield cleanly around the roaming player!
+    void set_player_avatar_state(float x, float z, bool active) noexcept {
+        player_avatar_x_ = x;
+        player_avatar_z_ = z;
+        player_avatar_active_ = active;
+    }
 
     // Contiguous zero-copy float32 tensor buffers for nanobind PyTorch & Studio instanced sync:
     //   street_nodes_data : (kNumStreetNodes, 4) -> [x, z, citizen_density, cart_presence]
@@ -71,6 +81,7 @@ private:
         int route_id = 0;
         size_t waypoint_idx = 0;
         float cruise_speed = 1.65f;
+        bool yielded_to_crowd = false;
     };
 
     struct CitizenAgent {
@@ -86,6 +97,7 @@ private:
         int midday_node = 0;
         int current_target_node = 0;
         int next_hop_node = 0;
+        int stroll_phase = 0;
         int schedule_role = 0; // 0 = Dawn Well/Bath, 1 = Midday Trade/Granary, 2 = Dusk Courtyard
     };
 
@@ -97,6 +109,7 @@ private:
     void sync_tensors_and_obs(std::span<float> obs_out);
     [[nodiscard]] float sample_ground_elevation(float x, float z) const noexcept;
     [[nodiscard]] int compute_next_graph_hop(int from_node, int goal_node) const noexcept;
+    [[nodiscard]] static float signed_corridor_lateral_offset(float x, float z, float fwd_x, float fwd_z) noexcept;
 
     PhysicsRegimeConfig config_;
     std::unique_ptr<JoltPhysicsBackend> backend_;
@@ -104,6 +117,7 @@ private:
     std::vector<CartAgent> carts_;
     std::vector<CitizenAgent> citizens_;
     std::vector<std::array<float, 3>> street_nodes_;
+    std::vector<std::array<float, 3>> tree_obstacles_; // [x, z, radius] indigenous roadside tree/curb obstacles
     std::vector<std::vector<std::array<float, 3>>> cart_routes_;
 
     std::vector<float> street_node_tensor_;
@@ -116,6 +130,12 @@ private:
     double sim_time_sec_ = 0.0;
     float solar_hour_ = 8.75f; // Start in crisp morning Harappan activity
     bool auto_solar_ = true;
+    int yielded_carts_count_ = 0;
+    float min_cart_citizen_clearance_m_ = 99.0f;
+    float max_road_lateral_error_m_ = 0.0f;
+    float player_avatar_x_ = 0.0f;
+    float player_avatar_z_ = 0.0f;
+    bool player_avatar_active_ = false;
 };
 
 } // namespace rt

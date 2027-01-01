@@ -54,7 +54,7 @@ float FresnelDielectricSchlick(float cosTheta, float ior) {
     return r0 + (1.0 - r0) * (x2 * x2 * x);
 }
 
-vec3 SampleSkyReflection(vec3 dir) {
+vec3 SampleSkyReflection(vec3 dir, vec3 worldPos) {
     float intensity = max(u_SkyZenithIntensity.a, 0.25);
     vec3 sky;
     if (dir.y >= 0.0) {
@@ -64,10 +64,27 @@ vec3 SampleSkyReflection(vec3 dir) {
         sky = mix(u_SkyHorizonType.rgb, u_GroundColor.rgb, clamp(-dir.y * 2.0, 0.0, 1.0)) * intensity;
     }
     if (u_Solar.waterParams.w > 0.5) {
-        vec3 sunDir = normalize(u_Solar.sunDir_intensity.xyz);
-        float sunCos = max(dot(dir, sunDir), 0.0);
-        sky += u_Solar.sunColor_elevation.rgb * pow(sunCos, 180.0) * u_Solar.sunDir_intensity.w * 2.5;
-        sky += u_Solar.hazeColor_density.rgb * pow(sunCos, 8.0) * 0.25;
+        float nightFactor = clamp(u_Solar.moonDir_nightFactor.w, 0.0, 1.0);
+        float dayVis = 1.0 - nightFactor;
+        if (u_Solar.sunColor_elevation.w > -0.06 && dayVis > 0.01) {
+            vec3 sunDir = normalize(u_Solar.sunDir_intensity.xyz);
+            float sunCos = max(dot(dir, sunDir), 0.0);
+            sky += u_Solar.sunColor_elevation.rgb * pow(sunCos, 180.0) * u_Solar.sunDir_intensity.w * 2.2 * dayVis;
+            sky += u_Solar.hazeColor_density.rgb * pow(sunCos, 8.0) * 0.22 * dayVis;
+        }
+        if (nightFactor > 0.01) {
+            vec3 moonDir = normalize(u_Solar.moonDir_nightFactor.xyz);
+            float moonCos = max(dot(dir, moonDir), 0.0);
+            float moonDisk = smoothstep(0.99945, 0.99982, moonCos);
+            sky += u_Solar.moonColor_lampFactor.rgb * (moonDisk * 3.8 + pow(moonCos, 110.0) * 1.45 + pow(moonCos, 14.0) * 0.28) * nightFactor;
+        }
+        // Subtle warm colonnade brick & dusk oil-lamp reflection around the Great Bath tank rim
+        if (abs(worldPos.x - (-118.0)) < 9.0 && abs(worldPos.z - (-46.0)) < 14.0) {
+            float galleryMask = smoothstep(0.55, 0.08, max(dir.y, 0.0));
+            vec3 colonnadeRefl = vec3(0.42, 0.22, 0.14) * max(u_Solar.sunDir_intensity.w * 0.18, 0.08);
+            colonnadeRefl += vec3(1.0, 0.54, 0.18) * u_Solar.moonColor_lampFactor.w * 0.55;
+            sky = mix(sky, colonnadeRefl, galleryMask * 0.42);
+        }
     }
     return sky;
 }
@@ -135,7 +152,7 @@ void main() {
     float NdotV = clamp(dot(N, V), 0.001, 1.0);
     float Fr = FresnelDielectricSchlick(NdotV, waterIOR);
     vec3 reflDir = reflect(-V, N);
-    vec3 reflRad = SampleSkyReflection(reflDir);
+    vec3 reflRad = SampleSkyReflection(reflDir, vWorldPos);
 
     vec3 H = normalize(V + Lsun);
     float NdotH = max(dot(N, H), 0.0);

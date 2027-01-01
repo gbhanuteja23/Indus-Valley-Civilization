@@ -83,11 +83,13 @@ struct alignas(16) RasterObjectUBO {
 };
 
 struct alignas(16) SolarAtmosphereUBO {
-    glm::vec4 sunDir_intensity{ 0.42f, 0.74f, 0.52f, 0.0f };    // .xyz = sunDir, .w = direct solar intensity
-    glm::vec4 sunColor_elevation{ 1.0f, 0.94f, 0.83f, 0.85f };  // .rgb = sunColor, .w = elevationRad
-    glm::vec4 hazeColor_density{ 0.84f, 0.73f, 0.57f, 0.0f };   // .rgb = dustHazeColor, .w = hazeDensity (1/m)
-    glm::vec4 waterAbsorption_time{ 0.46f, 0.16f, 0.13f, 0.0f };// .rgb = water sigma_a (1/m), .w = timeSec
-    glm::vec4 waterParams{ 0.24f, 0.022f, 1.333f, 0.0f };       // .x = turbidity, .y = rippleAmp, .z = ior, .w = solarEnabled
+    glm::vec4 sunDir_intensity{ 0.42f, 0.74f, 0.52f, 0.0f };     // .xyz = active key celestial dir (sun or moon), .w = direct intensity
+    glm::vec4 sunColor_elevation{ 1.0f, 0.94f, 0.83f, 0.85f };   // .rgb = active celestial color, .w = solarElevationRad
+    glm::vec4 hazeColor_density{ 0.84f, 0.73f, 0.57f, 0.0f };    // .rgb = dustHazeColor, .w = hazeDensity (1/m)
+    glm::vec4 waterAbsorption_time{ 0.55f, 0.16f, 0.12f, 0.0f }; // .rgb = water sigma_a (1/m), .w = timeSec
+    glm::vec4 waterParams{ 0.24f, 0.006f, 1.333f, 0.0f };        // .x = turbidity, .y = rippleAmp, .z = ior, .w = solarEnabled
+    glm::vec4 moonDir_nightFactor{ -0.35f, 0.65f, 0.45f, 0.0f }; // .xyz = moonDir, .w = nightFactor [0..1]
+    glm::vec4 moonColor_lampFactor{ 0.64f, 0.77f, 0.98f, 0.0f }; // .rgb = moonDiskColor, .w = oilLampStrength [0..1]
 };
 
 struct alignas(16) RasterInstanceGPU {
@@ -170,7 +172,7 @@ static_assert(offsetof(RasterObjectUBO, model) == 0);
 static_assert(offsetof(RasterObjectUBO, normalMatrix) == 64);
 static_assert(offsetof(RasterObjectUBO, objectMeta) == 128);
 
-static_assert(sizeof(SolarAtmosphereUBO) == 80, "SolarAtmosphereUBO must be 80 bytes");
+static_assert(sizeof(SolarAtmosphereUBO) == 112, "SolarAtmosphereUBO must be 112 bytes");
 static_assert(alignof(SolarAtmosphereUBO) == 16, "SolarAtmosphereUBO must be 16-byte aligned");
 static_assert(std::is_trivially_copyable_v<SolarAtmosphereUBO>, "SolarAtmosphereUBO must be trivially copyable");
 static_assert(std::is_standard_layout_v<SolarAtmosphereUBO>, "SolarAtmosphereUBO must be standard layout");

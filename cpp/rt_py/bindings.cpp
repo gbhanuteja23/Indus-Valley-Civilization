@@ -242,6 +242,12 @@ NB_MODULE(_rt_core, m) {
             [](PyIvcMohenjoDaroSim& self, float h) { self.env.set_solar_hour(h); })
         .def("set_auto_advance_solar", [](PyIvcMohenjoDaroSim& self, bool en) { self.env.set_auto_advance_solar(en); })
         .def("step_count", [](const PyIvcMohenjoDaroSim& self) { return self.env.step_count(); })
+        .def("yielded_carts_count", [](const PyIvcMohenjoDaroSim& self) { return self.env.yielded_carts_count(); })
+        .def("min_cart_citizen_clearance_m", [](const PyIvcMohenjoDaroSim& self) { return self.env.min_cart_citizen_clearance_m(); })
+        .def("max_road_lateral_error_m", [](const PyIvcMohenjoDaroSim& self) { return self.env.max_road_lateral_error_m(); })
+        .def("set_player_avatar_state", [](PyIvcMohenjoDaroSim& self, float x, float z, bool active) {
+            self.env.set_player_avatar_state(x, z, active);
+        }, nb::arg("x"), nb::arg("z"), nb::arg("active") = true)
         .def("all_transforms_finite", [](const PyIvcMohenjoDaroSim& self) { return self.env.all_transforms_finite(); })
         .def("obs_view", [](PyIvcMohenjoDaroSim& self) {
             const size_t shape[1] = { static_cast<size_t>(rt::IvcMohenjoDaroEnv::kObsDim) };

@@ -39,8 +39,7 @@ public:
                m_SkyShader.IsValid() &&
                m_WireShader.IsValid() &&
                m_Framebuffer.IsValid() &&
-               m_RefractColorTex.IsValid() &&
-               m_RefractDepthTex.IsValid() &&
+               m_RefractSnapshotFBO.IsValid() &&
                m_FallbackWhiteTex.IsValid() &&
                m_FallbackNormalTex.IsValid() &&
                m_CameraUBO.IsValid() &&
@@ -56,8 +55,7 @@ private:
     Shader m_SkyShader;
     Shader m_WireShader;
     Framebuffer m_Framebuffer;
-    Texture2D m_RefractColorTex;
-    Texture2D m_RefractDepthTex;
+    Framebuffer m_RefractSnapshotFBO;
     Texture2D m_FallbackWhiteTex;
     Texture2D m_FallbackNormalTex;
     UBO m_CameraUBO;

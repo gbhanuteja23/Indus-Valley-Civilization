@@ -347,8 +347,8 @@ def main() -> None:
     r_tilt = math.radians(28.0) * 0.5
     q_seal = quat_mul_wxyz(quat_y_wxyz(22.0), (math.cos(r_tilt), math.sin(r_tilt), 0.0, 0.0))
 
-    # Eastern Citadel Brick Access Ramp: climbs from (-23.0, 0.25, 0.0) up to (-66.0, 7.50, 0.0) -> dx=43m, dy=7.25m
-    ramp_angle_deg = math.degrees(math.atan2(7.25, 43.0))  # ~9.57 degrees around +Z
+    # Eastern Citadel Brick Access Ramp: climbs flush from (-23.6, 0.22, 0.0) up to (-66.8, 7.52, 0.0) -> dx=43.2m, dy=7.30m
+    ramp_angle_deg = math.degrees(math.atan2(7.30, 43.2))
     rz = math.radians(-ramp_angle_deg) * 0.5
     q_ramp = (math.cos(rz), 0.0, 0.0, math.sin(rz))
 
@@ -559,9 +559,9 @@ def Xform "World"
             bool physics:collisionEnabled = true
             rel material:binding = </World/Materials/CitadelBrickRamp>
             rel material:binding:physics = </World/Materials/CitadelBrickRamp>
-            double3 xformOp:translate = (-44.5, 3.65, 0.0)
+            double3 xformOp:translate = (-45.2, 3.52, 0.0)
             quatf xformOp:orient = {fmt_quat(q_ramp)}
-            float3 xformOp:scale = (22.2, 0.45, 4.8)
+            float3 xformOp:scale = (21.6, 0.42, 4.6)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
         }}
 
@@ -652,14 +652,14 @@ def Xform "World"
         "ew_lanes_z": [0.0, *ew_lanes_z],
         "static_block_colliders": static_block_colliders,
         "cart_routes": [
-            # Route 0: First Street South Gate -> Central Plaza -> Second Street Loop
-            [[46.0, 0.3, 185.0], [46.0, 0.3, 0.0], [122.0, 0.2, 0.0], [122.0, 0.2, 185.0], [46.0, 0.3, 185.0]],
-            # Route 1: First Street North Gate -> Central Plaza -> Western Blvd -> Citadel Ramp Foot
-            [[46.0, 0.4, -185.0], [46.0, 0.3, 0.0], [-18.0, 0.4, 0.0], [-18.0, 0.4, -185.0], [46.0, 0.4, -185.0]],
-            # Route 2: Third Street Pottery Quarter -> Central East Avenue -> Western Blvd Trade Plaza
-            [[198.0, 0.2, 165.0], [198.0, 0.2, 0.0], [-18.0, 0.4, 0.0], [198.0, 0.2, 0.0], [198.0, 0.2, -165.0]],
-            # Route 3: Second Street North-South Grain Haul
-            [[122.0, 0.3, -180.0], [122.0, 0.2, 180.0], [198.0, 0.2, 180.0], [198.0, 0.2, -180.0], [122.0, 0.3, -180.0]],
+            # Route 0: First Street North <-> Central Avenue <-> Second Street North Loop
+            [[46.0, 0.3, -158.0], [46.0, 0.3, 0.0], [122.0, 0.2, 0.0], [122.0, 0.2, -158.0], [122.0, 0.2, 0.0], [46.0, 0.3, 0.0]],
+            # Route 1: First Street South <-> Central Avenue <-> Western Blvd Citadel Ramp Plaza Loop
+            [[46.0, 0.3, 158.0], [46.0, 0.3, 0.0], [-18.0, 0.4, 0.0], [-18.0, 0.4, 158.0], [-18.0, 0.4, 0.0], [46.0, 0.3, 0.0]],
+            # Route 2: Second Street South <-> Central Avenue <-> Third Street Pottery Quarter Loop
+            [[122.0, 0.2, 156.0], [122.0, 0.2, 0.0], [198.0, 0.2, 0.0], [198.0, 0.2, 156.0], [198.0, 0.2, 0.0], [122.0, 0.2, 0.0]],
+            # Route 3: Western Blvd North <-> Central Avenue <-> Third Street North Loop
+            [[-18.0, 0.4, -156.0], [-18.0, 0.4, 0.0], [198.0, 0.2, 0.0], [198.0, 0.2, -156.0], [198.0, 0.2, 0.0], [-18.0, 0.4, 0.0]],
         ],
         "poi_wells_and_bath": [
             [-104.0, 7.55, -46.0],  # Great Bath Precinct Courtyard

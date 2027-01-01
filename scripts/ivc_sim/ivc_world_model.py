@@ -54,25 +54,99 @@ class HarappanLogisticsPolicyNet(nn.Module):
         )
 
     def forward(self, state: torch.Tensor) -> torch.Tensor:
-        return self.net(state) * 0.65
+        return self.net(state)
 
 
 class HarappanCrowdDynamicsModel(nn.Module):
-    """One-step residual world model predicting next 130-D urban logistics & crowd-density observation."""
+    """3-head ensemble world model predicting next 130-D urban logistics & crowd-density observation.
+
+    Exports exact tensor signature required by C++ `rt::OnnxWorldModelRunner`:
+      inputs:  ["state", "action"]
+      outputs: ["next_state_mean", "next_state_epistemic_std", "pred_reward", "pred_done_prob"]
+    """
 
     def __init__(self, obs_dim: int = OBS_DIM, act_dim: int = ACT_DIM, hidden: int = 192) -> None:
         super().__init__()
-        self.backbone = nn.Sequential(
-            nn.Linear(obs_dim + act_dim, hidden),
+        in_dim = obs_dim + act_dim
+        self.head0 = nn.Sequential(
+            nn.Linear(in_dim, hidden),
             nn.SiLU(),
             nn.LayerNorm(hidden),
             nn.Linear(hidden, hidden),
             nn.SiLU(),
             nn.Linear(hidden, obs_dim),
         )
+        self.head1 = nn.Sequential(
+            nn.Linear(in_dim, hidden),
+            nn.SiLU(),
+            nn.LayerNorm(hidden),
+            nn.Linear(hidden, hidden),
+            nn.SiLU(),
+            nn.Linear(hidden, obs_dim),
+        )
+        self.head2 = nn.Sequential(
+            nn.Linear(in_dim, hidden),
+            nn.SiLU(),
+            nn.LayerNorm(hidden),
+            nn.Linear(hidden, hidden),
+            nn.SiLU(),
+            nn.Linear(hidden, obs_dim),
+        )
+        self.reward_head = nn.Sequential(
+            nn.Linear(in_dim, hidden // 2),
+            nn.SiLU(),
+            nn.Linear(hidden // 2, 1),
+        )
 
-    def forward(self, state: torch.Tensor, action: torch.Tensor) -> torch.Tensor:
-        return state + self.backbone(torch.cat([state, action], dim=-1))
+    def forward_ensemble(
+        self, state: torch.Tensor, action: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        sa = torch.cat([state, action], dim=-1)
+        p0 = state + self.head0(sa)
+        p1 = state + self.head1(sa)
+        p2 = state + self.head2(sa)
+        rew = self.reward_head(sa)
+        return p0, p1, p2, rew
+
+    def forward(
+        self, state: torch.Tensor, action: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        p0, p1, p2, rew = self.forward_ensemble(state, action)
+        mean = (p0 + p1 + p2) * (1.0 / 3.0)
+        var = ((p0 - mean) ** 2 + (p1 - mean) ** 2 + (p2 - mean) ** 2) * (1.0 / 3.0)
+        epi_std = torch.sqrt(var + 1e-6)
+        done_prob = torch.zeros_like(rew)
+        return mean, epi_std, rew, done_prob
+
+
+def _road_corridor_signed_offset(x: float, z: float, fx: float, fz: float) -> tuple[float, float]:
+    """Return (lateral_error_from_avenue_center_m, inward_steer_correction) for 9.0m avenues.
+
+    Note: In C++ IvcMohenjoDaroEnv, +ext_str adds +Y yaw torque which rotates fwd (+Z) toward local +X
+    where local_x = (-fz, +fx) in world XZ (Wait: at yaw=0, fwd=(0, +1) and quat_rotate(I, +X)=(+1, 0),
+    so local_x = (+fz, -fx)! Check: when fwd=(0,+1), (+fz, -fx)=(+1, 0); when fwd=(+1, 0) [yaw=+90 deg],
+    (+fz, -fx)=(0, -1), matching quat_rotate(Ry(90), (1,0,0)) = (0, 0, -1)!).
+    """
+    avenues_x = (-18.0, 46.0, 122.0, 198.0)
+    corr_x = x
+    corr_z = 0.0
+    min_err = abs(z)
+    for ax in avenues_x:
+        dx_ns = abs(x - ax)
+        if dx_ns < min_err:
+            min_err = dx_ns
+            corr_x = ax
+            corr_z = z
+
+    if min_err <= 2.05:
+        return min_err, 0.0
+
+    local_xx = fz
+    local_xz = -fx
+    to_cx = corr_x - x
+    to_cz = corr_z - z
+    pull = (to_cx * local_xx + to_cz * local_xz) / max(min_err, 1e-3)
+    return min_err, max(-0.85, min(0.85, pull * 0.65))
 
 
 def compute_crowd_aware_target_actions(
@@ -81,51 +155,57 @@ def compute_crowd_aware_target_actions(
     citizen_states_t: torch.Tensor,
     solar_hour: float,
 ) -> torch.Tensor:
-    """Compute teacher cart throttle/steer refinements from zero-copy street-node & citizen tensors.
-
-    - Modulates bullock-cart speed down smoothly when approaching dense citizen crossings at public wells,
-      Central Avenue crossroads markets, or the Citadel ceremonial ramp foot.
-    - Applies gentle lateral right-hand passing bias when citizens or opposing carts occupy the forward corridor.
-    - Accelerates smoothly on clear 9.0 m N-S avenue stretches during morning & midday grain/pottery haul hours.
-    """
+    """Compute teacher cart throttle/steer refinements with full pedestrian braking & road-edge confinement."""
     actions = torch.zeros((NUM_CARTS, 2), dtype=torch.float32)
     cart_pos_xz = cart_states_t[:, [0, 2]]  # (14, 2)
     q = cart_states_t[:, 3:7]               # visual quat (qx, qy, qz, qw); travel forward is -Z of visual!
 
-    # Travel forward vector in world XZ from visual quaternion (-Z rotated by q)
     qx, qy, qz, qw = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
     fwd_x = -2.0 * (qx * qz + qw * qy)
     fwd_z = -(1.0 - 2.0 * (qx * qx + qy * qy))
     fwd_norm = torch.clamp(torch.sqrt(fwd_x * fwd_x + fwd_z * fwd_z), min=1e-4)
     fwd_x = fwd_x / fwd_norm
     fwd_z = fwd_z / fwd_norm
-    right_x = -fwd_z
-    right_z = fwd_x
+    # local_x = (+fwd_z, -fwd_x); +steer turns fwd toward +local_x in C++ IvcMohenjoDaroEnv
+    right_x = fwd_z
+    right_z = -fwd_x
 
     cit_xz = citizen_states_t[:, [0, 2]]  # (220, 2)
-    is_active_trade = 1.0 if (6.0 <= solar_hour <= 17.5) else 0.35
+    is_active_trade = 1.0 if (6.0 <= solar_hour <= 18.0) else 0.30
 
     for ci in range(NUM_CARTS):
+        cx = float(cart_pos_xz[ci, 0].item())
+        cz = float(cart_pos_xz[ci, 1].item())
+        fx_i = float(fwd_x[ci].item())
+        fz_i = float(fwd_z[ci].item())
+
         rel = cit_xz - cart_pos_xz[ci].unsqueeze(0)  # (220, 2)
-        dist = torch.sqrt(torch.sum(rel * rel, dim=-1) + 1e-6)
         ahead = rel[:, 0] * fwd_x[ci] + rel[:, 1] * fwd_z[ci]
         lat = rel[:, 0] * right_x[ci] + rel[:, 1] * right_z[ci]
 
-        in_corridor = (ahead > 0.5) & (ahead < 11.0) & (torch.abs(lat) < 3.4)
-        if torch.any(in_corridor):
-            min_ahead = float(torch.min(dist[in_corridor]).item())
+        _, curb_steer = _road_corridor_signed_offset(cx, cz, fx_i, fz_i)
+
+        # Immediate Cart + Draft-Pole + Zebu forward safety capsule [0.2 .. 6.4 m] x [-1.55 .. +1.55 m]
+        in_brake_box = (ahead > 0.2) & (ahead < 6.4) & (torch.abs(lat) < 1.55)
+        in_corridor = (ahead > 0.5) & (ahead < 11.5) & (torch.abs(lat) < 3.1)
+
+        if torch.any(in_brake_box):
+            min_ahead = float(torch.min(ahead[in_brake_box]).item())
+            mean_lat = float(torch.mean(lat[in_brake_box]).item())
+            # Full stop (-1.0) when citizen is within Zebu horn clearance (< 5.2 m ahead)
+            thr = -1.0 if min_ahead < 5.2 else max(-1.0, (min_ahead - 6.4) / 1.2)
+            steer = (-0.28 if mean_lat >= 0.0 else +0.28) if abs(curb_steer) < 1e-3 else curb_steer
+        elif torch.any(in_corridor):
+            min_ahead = float(torch.min(ahead[in_corridor]).item())
             mean_lat = float(torch.mean(lat[in_corridor]).item())
-            # Smooth slowdown proportional to forward crowd proximity
-            thr = max(-0.85, min(0.35, (min_ahead - 6.5) / 4.5))
-            # Steer gently away from the denser side of pedestrian flow within the 9m street
-            steer = -0.45 if mean_lat >= 0.0 else +0.45
+            thr = max(-0.85, min(0.30, (min_ahead - 7.2) / 4.3))
+            steer = (-0.32 if mean_lat >= 0.0 else +0.32) if abs(curb_steer) < 1e-3 else curb_steer
         else:
-            # Clear 9.0m avenue corridor: boost logistics haul cruise slightly during active hours
             node_rel = street_nodes_t[:, :2] - cart_pos_xz[ci].unsqueeze(0)
             nearest_idx = int(torch.argmin(torch.sum(node_rel * node_rel, dim=-1)).item())
             local_crowd = float(street_nodes_t[nearest_idx, 2].item())
-            thr = (0.45 if local_crowd < 2.2 else -0.15) * is_active_trade
-            steer = 0.0
+            thr = (0.40 if local_crowd < 2.2 else -0.20) * is_active_trade
+            steer = curb_steer
 
         actions[ci, 0] = thr
         actions[ci, 1] = steer
@@ -170,11 +250,12 @@ def verify_zero_copy_views(sim: _rt_core.IvcMohenjoDaroSim) -> dict[str, tuple[i
 
 def train_and_export_policy(
     onnx_out: Path,
+    wm_onnx_out: Path,
     ckpt_out: Path,
-    epochs: int = 45,
-    steps_per_phase: int = 700,
+    epochs: int = 55,
+    steps_per_phase: int = 750,
 ) -> tuple[HarappanLogisticsPolicyNet, dict]:
-    """Collect Dawn/Midday/Dusk zero-copy rollouts, train PyTorch policy & world model, and export ONNX."""
+    """Collect Dawn/Midday/Dusk/Night zero-copy rollouts, train PyTorch policy & 3-head world model, and export ONNX."""
     torch.manual_seed(2500)
     sim = _rt_core.IvcMohenjoDaroSim(_rt_core.PhysicsRegimeConfig.make_high_fidelity(False))
     shapes = verify_zero_copy_views(sim)
@@ -187,12 +268,14 @@ def train_and_export_policy(
     states_buf: list[torch.Tensor] = []
     actions_buf: list[torch.Tensor] = []
     next_states_buf: list[torch.Tensor] = []
+    rewards_buf: list[float] = []
 
-    # Sample across the 3 canonical Harappan solar phases: Dawn (06:30), Midday (12:30), Dusk (17:45)
+    # Sample across Dawn (06:30), Midday (12:30), Dusk (17:45), and Lunar Night (20:30)
     schedule_phases = [
         ("dawn_wells_great_bath", 6.50, 2501),
         ("midday_avenue_trade_granary", 12.50, 2502),
         ("dusk_courtyard_return", 17.75, 2503),
+        ("lunar_night_watch", 20.30, 2504),
     ]
     phase_role_summary: dict[str, dict[str, int]] = {}
 
@@ -204,12 +287,13 @@ def train_and_export_policy(
         for _ in range(steps_per_phase):
             s_cur = obs_t.clone()
             act_target = compute_crowd_aware_target_actions(nodes_t, carts_t, citizens_t, sim.solar_hour)
-            sim.step(act_target.numpy())
+            rew = float(sim.step(act_target.numpy()))
             s_nxt = obs_t.clone()
 
             states_buf.append(s_cur)
             actions_buf.append(act_target)
             next_states_buf.append(s_nxt)
+            rewards_buf.append(rew)
 
         roles = citizens_t[:, 5].round().to(torch.int64)
         phase_role_summary[phase_name] = {
@@ -221,6 +305,7 @@ def train_and_export_policy(
     S = torch.stack(states_buf, dim=0)
     A = torch.stack(actions_buf, dim=0)
     S_next = torch.stack(next_states_buf, dim=0)
+    R = torch.tensor(rewards_buf, dtype=torch.float32).unsqueeze(-1)
 
     policy = HarappanLogisticsPolicyNet()
     dynamics = HarappanCrowdDynamicsModel()
@@ -242,13 +327,21 @@ def train_and_export_policy(
         batches = 0
         for start in range(0, n_samples, batch_size):
             idx = perm[start : start + batch_size]
-            sb, ab, snb = S[idx], A[idx], S_next[idx]
+            sb, ab, snb, rb = S[idx], A[idx], S_next[idx], R[idx]
 
             pred_a = policy(sb)
-            pred_sn = dynamics(sb, ab)
+            # Train each ensemble head on a bootstrap mask for calibrated epistemic uncertainty
+            p0, p1, p2, pred_r = dynamics.forward_ensemble(sb, ab)
+            m0 = (torch.rand((sb.shape[0], 1)) > 0.15).float()
+            m1 = (torch.rand((sb.shape[0], 1)) > 0.15).float()
+            m2 = (torch.rand((sb.shape[0], 1)) > 0.15).float()
+            loss_dyn = (
+                torch.mean(m0 * (p0 - snb) ** 2)
+                + torch.mean(m1 * (p1 - snb) ** 2)
+                + torch.mean(m2 * (p2 - snb) ** 2)
+            ) / 2.55 + 0.25 * torch.mean((pred_r - rb) ** 2)
 
             loss_pol = torch.mean((pred_a - ab) ** 2)
-            loss_dyn = torch.mean((pred_sn - snb) ** 2)
             loss = loss_pol + 0.5 * loss_dyn
 
             opt.zero_grad()
@@ -265,6 +358,7 @@ def train_and_export_policy(
     dynamics.eval()
 
     onnx_out.parent.mkdir(parents=True, exist_ok=True)
+    wm_onnx_out.parent.mkdir(parents=True, exist_ok=True)
     ckpt_out.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
@@ -277,6 +371,7 @@ def train_and_export_policy(
     )
 
     dummy_state = torch.zeros((1, OBS_DIM), dtype=torch.float32)
+    dummy_action = torch.zeros((1, ACT_DIM), dtype=torch.float32)
     torch.onnx.export(
         policy,
         dummy_state,
@@ -284,6 +379,28 @@ def train_and_export_policy(
         input_names=["state"],
         output_names=["action"],
         dynamic_axes={"state": {0: "batch"}, "action": {0: "batch"}},
+        opset_version=17,
+        dynamo=False,
+    )
+    torch.onnx.export(
+        dynamics,
+        (dummy_state, dummy_action),
+        str(wm_onnx_out),
+        input_names=["state", "action"],
+        output_names=[
+            "next_state_mean",
+            "next_state_epistemic_std",
+            "pred_reward",
+            "pred_done_prob",
+        ],
+        dynamic_axes={
+            "state": {0: "batch"},
+            "action": {0: "batch"},
+            "next_state_mean": {0: "batch"},
+            "next_state_epistemic_std": {0: "batch"},
+            "pred_reward": {0: "batch"},
+            "pred_done_prob": {0: "batch"},
+        },
         opset_version=17,
         dynamo=False,
     )
@@ -296,6 +413,8 @@ def train_and_export_policy(
         "phase_role_distribution": phase_role_summary,
         "onnx_path": str(onnx_out),
         "onnx_size_bytes": onnx_out.stat().st_size,
+        "wm_onnx_path": str(wm_onnx_out),
+        "wm_onnx_size_bytes": wm_onnx_out.stat().st_size,
     }
     return policy, metrics
 
@@ -305,7 +424,7 @@ def run_continuous_soak(
     sim_minutes: float = 10.0,
     wall_seconds: float = 0.0,
 ) -> dict:
-    """Verify continuous Jolt bullock-cart hinge constraints + PyTorch policy stability over >=10 sim minutes."""
+    """Verify continuous Jolt bullock-cart hinge constraints + road bounds + crowd clearance over >=10 sim minutes."""
     sim = _rt_core.IvcMohenjoDaroSim(_rt_core.PhysicsRegimeConfig.make_high_fidelity(False))
     sim.reset(2500)
     sim.solar_hour = 6.0
@@ -321,6 +440,10 @@ def run_continuous_soak(
     step_idx = 0
     max_cart_speed = 0.0
     max_axle_drift_m = 0.0
+    max_road_lateral_err_m = 0.0
+    min_cart_cit_clearance_m = 999.0
+    min_citizen_pairwise_m = 999.0
+    peak_yielded_carts = 0
     roles_seen: set[int] = set()
 
     with torch.no_grad():
@@ -329,11 +452,14 @@ def run_continuous_soak(
             sim.step(act)
             step_idx += 1
 
-            if step_idx % 300 == 0:
+            if step_idx % 120 == 0:
                 if not sim.all_transforms_finite():
                     raise RuntimeError(f"Non-finite transform detected at step {step_idx}!")
                 speeds = torch.sqrt(carts_t[:, 7] ** 2 + carts_t[:, 9] ** 2)
                 max_cart_speed = max(max_cart_speed, float(torch.max(speeds).item()))
+                max_road_lateral_err_m = max(max_road_lateral_err_m, float(sim.max_road_lateral_error_m()))
+                min_cart_cit_clearance_m = min(min_cart_cit_clearance_m, float(sim.min_cart_citizen_clearance_m()))
+                peak_yielded_carts = max(peak_yielded_carts, int(sim.yielded_carts_count()))
 
                 # Check Jolt hinge joint integrity: each wheel center remains ~0.76 m from its chassis center!
                 for ci in range(NUM_CARTS):
@@ -342,12 +468,21 @@ def run_continuous_soak(
                         w_pos = wheels_t[ci * 2 + w_off, 0:3]
                         dist = float(torch.linalg.norm(w_pos - c_pos).item())
                         max_axle_drift_m = max(max_axle_drift_m, abs(dist - 0.764))
+
+                # Check 3D pairwise citizen separation (ensure zero stacking/flickering on ramp or plazas)
+                if step_idx >= 240:
+                    cit_xyz = citizens_t[:, 0:3]
+                    pdist = torch.cdist(cit_xyz, cit_xyz) + torch.eye(NUM_CITIZENS) * 999.0
+                    min_citizen_pairwise_m = min(min_citizen_pairwise_m, float(torch.min(pdist).item()))
+
                 for r in torch.unique(citizens_t[:, 5].round().to(torch.int64)).tolist():
                     roles_seen.add(int(r))
 
     elapsed = time.perf_counter() - t0
     assert sim.all_transforms_finite(), "Final soak state failed finiteness check!"
     assert max_axle_drift_m < 0.25, f"Excessive Jolt wheel hinge drift: {max_axle_drift_m:.4f} m"
+    assert max_road_lateral_err_m < 4.55, f"Bullock cart drifted off 9m road corridor: {max_road_lateral_err_m:.3f} m"
+    assert min_citizen_pairwise_m >= 0.70, f"Citizens stacked too close (<0.70 m): {min_citizen_pairwise_m:.3f} m"
 
     return {
         "total_steps": step_idx,
@@ -357,6 +492,10 @@ def run_continuous_soak(
         "all_transforms_finite": bool(sim.all_transforms_finite()),
         "max_cart_speed_mps": round(max_cart_speed, 3),
         "max_jolt_wheel_hinge_drift_m": round(max_axle_drift_m, 4),
+        "max_road_lateral_error_m": round(max_road_lateral_err_m, 3),
+        "min_cart_citizen_clearance_m": round(min_cart_cit_clearance_m, 3),
+        "min_pairwise_citizen_dist_m": round(min_citizen_pairwise_m, 3),
+        "peak_yielded_carts": peak_yielded_carts,
         "citizen_schedule_roles_observed": sorted(roles_seen),
         "final_solar_hour": round(float(sim.solar_hour), 3),
     }
@@ -422,12 +561,17 @@ def main() -> None:
         default=ROOT / "assets" / "ivc" / "models" / "ivc_logistics_policy.onnx",
     )
     parser.add_argument(
+        "--wm-onnx-out",
+        type=Path,
+        default=ROOT / "assets" / "ivc" / "models" / "ivc_crowd_dynamics_wm.onnx",
+    )
+    parser.add_argument(
         "--ckpt-out",
         type=Path,
         default=ROOT / "assets" / "ivc" / "models" / "ivc_world_model.pt",
     )
     parser.add_argument("--report-out", type=Path, default=ROOT / "build" / "gate4_policy_soak_report.json")
-    parser.add_argument("--epochs", type=int, default=45)
+    parser.add_argument("--epochs", type=int, default=55)
     parser.add_argument("--soak-sim-minutes", type=float, default=10.0)
     parser.add_argument("--wall-soak-seconds", type=float, default=0.0)
     parser.add_argument("--stream-udp", action="store_true")
@@ -436,7 +580,12 @@ def main() -> None:
     parser.add_argument("--stream-seconds", type=float, default=30.0)
     args = parser.parse_args()
 
-    policy, train_metrics = train_and_export_policy(args.onnx_out, args.ckpt_out, epochs=args.epochs)
+    policy, train_metrics = train_and_export_policy(
+        args.onnx_out,
+        args.wm_onnx_out,
+        args.ckpt_out,
+        epochs=args.epochs,
+    )
     soak_metrics = run_continuous_soak(
         policy,
         sim_minutes=args.soak_sim_minutes,

@@ -148,8 +148,33 @@ void main() {
         color += EvalDirectLight(N, V, Lsun, sunRad, albedo, roughness, metallic, F0);
 
         vec3 Lbounce = normalize(vec3(-Lsun.x, 0.45, -Lsun.z));
-        vec3 bounceRad = mix(u_GroundColor.rgb, u_SkyHorizonType.rgb, 0.55) * max(u_Solar.sunDir_intensity.w * 0.18, 0.25);
+        vec3 bounceRad = mix(u_GroundColor.rgb, u_SkyHorizonType.rgb, 0.55) * max(u_Solar.sunDir_intensity.w * 0.24, 0.34);
         color += EvalDirectLight(N, V, Lbounce, bounceRad, albedo, roughness, metallic, F0);
+
+        // Dusk & Night Harappan Terracotta Oil Lamps & Citadel Gate Braziers (~2200 K warm amber pools)
+        float lampStrength = u_Solar.moonColor_lampFactor.w;
+        if (lampStrength > 0.01) {
+            const vec3 kLampPositions[8] = vec3[8](
+                vec3(-123.5, 9.6, -54.2), // Great Bath NW colonnade lamp
+                vec3(-112.5, 9.6, -54.2), // Great Bath NE colonnade lamp
+                vec3(-123.5, 9.6, -37.8), // Great Bath SW colonnade lamp
+                vec3(-112.5, 9.6, -37.8), // Great Bath SE colonnade lamp
+                vec3( -64.8, 9.6,  -9.8), // Citadel East Gate North bastion brazier
+                vec3( -64.8, 9.6,  +9.8), // Citadel East Gate South bastion brazier
+                vec3( -22.2, 2.8,   0.0), // Citadel Ramp Foot plaza brazier
+                vec3(  46.0, 2.9,   0.0)  // First Street Crossroads Market lamp
+            );
+            const vec3 kLampColor = vec3(1.00, 0.56, 0.20);
+            for (int li = 0; li < 8; ++li) {
+                vec3 toLamp = kLampPositions[li] - vWorldPos;
+                float d2 = dot(toLamp, toLamp);
+                if (d2 < 900.0) { // 30 m cull radius
+                    vec3 Llamp = toLamp * inversesqrt(max(d2, 0.35));
+                    float atten = (26.0 * lampStrength) / (1.0 + 0.11 * d2 + 0.0025 * d2 * d2);
+                    color += EvalDirectLight(N, V, Llamp, kLampColor * atten, albedo, roughness, metallic, F0);
+                }
+            }
+        }
     } else {
         // Legacy studio key + fill light for CornellBox / PBRShowcase
         vec3 toLight = u_KeyLightPosInt.xyz - vWorldPos;

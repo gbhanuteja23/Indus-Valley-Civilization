@@ -108,6 +108,8 @@ layout(std140, binding = 4) uniform SolarAtmosphereUBO {
     vec4 hazeColor_density;
     vec4 waterAbsorption_time;
     vec4 waterParams;
+    vec4 moonDir_nightFactor;
+    vec4 moonColor_lampFactor;
 } u_Solar;
 #endif
 

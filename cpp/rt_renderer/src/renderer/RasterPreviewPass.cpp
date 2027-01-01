@@ -60,8 +60,9 @@ std::optional<RasterPreviewPass> RasterPreviewPass::Create(
     fbSpec.depthFormat = TextureFormat::Depth24Stencil8;
 
     auto fbo = Framebuffer::Create(fbSpec);
-    auto refractColor = Texture2D::Create(safeW, safeH, TextureFormat::RGBA32F, TextureFilter::Linear);
-    auto refractDepth = Texture2D::Create(safeW, safeH, TextureFormat::R32F, TextureFilter::Nearest);
+    FramebufferSpec snapSpec = fbSpec;
+    snapSpec.hasDepthStencil = false;
+    auto refractFBO = Framebuffer::Create(snapSpec);
 
     const std::array<uint8_t, 4> whitePx = { 255u, 255u, 255u, 255u };
     const std::array<uint8_t, 4> flatNormPx = { 128u, 128u, 255u, 255u };
@@ -82,7 +83,7 @@ std::optional<RasterPreviewPass> RasterPreviewPass::Create(
     auto instSSBO = SSBO::Create(sizeof(RasterInstanceGPU), &dummyInst, BufferUsage::Dynamic);
     auto emptyVAO = VertexArray::Create();
 
-    if (!fbo || !fbo->IsComplete() || !refractColor || !refractDepth || !whiteTex || !normTex ||
+    if (!fbo || !fbo->IsComplete() || !refractFBO || !refractFBO->IsComplete() || !whiteTex || !normTex ||
         !camUBO || !objUBO || !solarUBO || !instSSBO || !emptyVAO) {
         Logger::Error("RasterPreviewPass", "Failed to allocate GPU resources");
         return std::nullopt;
@@ -94,8 +95,7 @@ std::optional<RasterPreviewPass> RasterPreviewPass::Create(
     pass.m_SkyShader = std::move(*sky);
     pass.m_WireShader = std::move(*wire);
     pass.m_Framebuffer = std::move(*fbo);
-    pass.m_RefractColorTex = std::move(*refractColor);
-    pass.m_RefractDepthTex = std::move(*refractDepth);
+    pass.m_RefractSnapshotFBO = std::move(*refractFBO);
     pass.m_FallbackWhiteTex = std::move(*whiteTex);
     pass.m_FallbackNormalTex = std::move(*normTex);
     pass.m_CameraUBO = std::move(*camUBO);
@@ -119,8 +119,7 @@ void RasterPreviewPass::Resize(uint32_t width, uint32_t height) {
         return;
     }
     m_Framebuffer.Resize(width, height);
-    m_RefractColorTex.Resize(width, height);
-    m_RefractDepthTex.Resize(width, height);
+    m_RefractSnapshotFBO.Resize(width, height);
     m_Width = width;
     m_Height = height;
 }
@@ -380,17 +379,26 @@ void RasterPreviewPass::Render(Scene& scene, bool wireframe) {
         cursor = batchEnd;
     }
 
-    // 4. Great Bath Shallow-Water Pass (micro-ripples, Fresnel reflectance, depth-based Beer-Lambert absorption & silt turbidity)
+    // 4. Great Bath Shallow-Water Pass (DSA glBlitNamedFramebuffer snapshot -> WSLg D3D12 safe!)
     if (!wireframe && !waterEntities.empty()) {
-        glCopyImageSubData(
-            m_Framebuffer.GetColorAttachment(0).GetID(), GL_TEXTURE_2D, 0, 0, 0, 0,
-            m_RefractColorTex.GetID(), GL_TEXTURE_2D, 0, 0, 0, 0,
-            static_cast<GLsizei>(m_Width), static_cast<GLsizei>(m_Height), 1);
-        glCopyImageSubData(
-            m_Framebuffer.GetColorAttachment(1).GetID(), GL_TEXTURE_2D, 0, 0, 0, 0,
-            m_RefractDepthTex.GetID(), GL_TEXTURE_2D, 0, 0, 0, 0,
-            static_cast<GLsizei>(m_Width), static_cast<GLsizei>(m_Height), 1);
+        const GLint bw = static_cast<GLint>(m_Width);
+        const GLint bh = static_cast<GLint>(m_Height);
+        const GLuint srcFbo = m_Framebuffer.GetID();
+        const GLuint dstFbo = m_RefractSnapshotFBO.GetID();
 
+        glNamedFramebufferReadBuffer(srcFbo, GL_COLOR_ATTACHMENT0);
+        glNamedFramebufferDrawBuffer(dstFbo, GL_COLOR_ATTACHMENT0);
+        glBlitNamedFramebuffer(srcFbo, dstFbo, 0, 0, bw, bh, 0, 0, bw, bh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+        glNamedFramebufferReadBuffer(srcFbo, GL_COLOR_ATTACHMENT1);
+        glNamedFramebufferDrawBuffer(dstFbo, GL_COLOR_ATTACHMENT1);
+        glBlitNamedFramebuffer(srcFbo, dstFbo, 0, 0, bw, bh, 0, 0, bw, bh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+        glNamedFramebufferReadBuffer(srcFbo, GL_COLOR_ATTACHMENT0);
+        const GLenum mainDrawBufs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
+        glNamedFramebufferDrawBuffers(srcFbo, 2, mainDrawBufs);
+
+        m_Framebuffer.Bind();
         glDepthMask(GL_FALSE);
         m_WaterShader.Bind();
         m_WaterShader.SetInt("u_UseInstancing", 0);
@@ -407,8 +415,8 @@ void RasterPreviewPass::Render(Scene& scene, bool wireframe) {
             1.0f / static_cast<float>(m_Height)));
         m_WaterShader.SetInt("u_SceneColorTex", 0);
         m_WaterShader.SetInt("u_SceneRayDistTex", 1);
-        m_RefractColorTex.Bind(0);
-        m_RefractDepthTex.Bind(1);
+        m_RefractSnapshotFBO.GetColorAttachment(0).Bind(0);
+        m_RefractSnapshotFBO.GetColorAttachment(1).Bind(1);
 
         for (uint32_t entityIdx : waterEntities) {
             const Entity& ent = scene.entities[entityIdx];

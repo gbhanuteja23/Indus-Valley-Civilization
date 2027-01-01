@@ -139,9 +139,9 @@ def Xform "World"
             bool physics:collisionEnabled = true
             rel material:binding = </World/Materials/CitadelBrickRamp>
             rel material:binding:physics = </World/Materials/CitadelBrickRamp>
-            double3 xformOp:translate = (-44.5, 3.65, 0.0)
-            quatf xformOp:orient = (0.99651, 0.00000, 0.00000, -0.08342)
-            float3 xformOp:scale = (22.2, 0.45, 4.8)
+            double3 xformOp:translate = (-45.2, 3.52, 0.0)
+            quatf xformOp:orient = (0.99650, 0.00000, 0.00000, -0.08360)
+            float3 xformOp:scale = (21.6, 0.42, 4.6)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
         }
 

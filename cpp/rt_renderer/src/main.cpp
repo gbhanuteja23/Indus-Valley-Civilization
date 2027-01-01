@@ -37,6 +37,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -45,6 +46,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -673,7 +675,7 @@ protected:
             }
             m_PrevLandingHotkeyDown = lDown;
 
-            // Hotkeys 1..4 switch Mohenjo-daro Camera & Inspection Presets
+            // Hotkeys 1..4 switch Mohenjo-daro Camera & Inspection Presets; P pauses/plays; N steps +1 frame
             if (m_IvcHotkeysEnabled && !typingText) {
                 const std::array<int, 4> presetKeys = { GLFW_KEY_1, GLFW_KEY_2, GLFW_KEY_3, GLFW_KEY_4 };
                 for (size_t k = 0; k < presetKeys.size(); ++k) {
@@ -682,6 +684,24 @@ protected:
                         ApplyIvcPreset(static_cast<int>(k + 1), /*respectExplicitMode=*/false);
                     }
                     m_PrevIvcPresetKeyDown[k] = down;
+                }
+                if (m_IvcEnv) {
+                    const bool pDown = Input::IsKeyDown(GLFW_KEY_P);
+                    if (pDown && !m_PrevIvcPauseKeyDown) {
+                        m_IvcPaused = !m_IvcPaused;
+                        if (m_RenderMode != RenderMode::RasterPBR) {
+                            m_Scene.MarkGeometryDirty();
+                            if (m_ViewportRenderer) m_ViewportRenderer->ResetAccumulation();
+                        }
+                    }
+                    m_PrevIvcPauseKeyDown = pDown;
+
+                    const bool nDown = Input::IsKeyDown(GLFW_KEY_N);
+                    if (nDown && !m_PrevIvcStepKeyDown) {
+                        m_IvcPaused = true;
+                        AdvanceOneIvcSimStep(/*forceSync=*/true);
+                    }
+                    m_PrevIvcStepKeyDown = nDown;
                 }
             }
 
@@ -752,7 +772,56 @@ protected:
         m_ControlsPanel.OnImGuiRender(m_RenderMode, m_PTSettings);
         m_MaterialPanel.OnImGuiRender(m_Scene);
         m_TelemetryPanel.OnImGuiRender(m_ViewportRenderer->GetPathTracerStats(), m_LastFrameMs, m_LastFPS);
-        m_WorldModelPanel.OnImGuiRender(m_WorldModel, m_Scene, m_PlayingWM);
+
+        IvcWorldModelUIState ivcWmUi;
+        if (m_IvcEnv) {
+            ivcWmUi.active = true;
+            ivcWmUi.paused = &m_IvcPaused;
+            ivcWmUi.stepIndex = m_IvcEnv->step_count();
+            ivcWmUi.simTimeSec = static_cast<double>(m_IvcEnv->step_count()) * static_cast<double>(m_IvcEnv->spec().dt_sec);
+            ivcWmUi.solarHour = m_Scene.environment.solar.solarHour;
+            ivcWmUi.policyLoaded = (m_IvcPolicy != nullptr);
+            ivcWmUi.worldModelLoaded = (m_IvcWorldModel != nullptr);
+            ivcWmUi.policyLatencyMs = m_IvcPolicyLatencyMs;
+            ivcWmUi.wmLatencyMs = m_IvcWmLatencyMs;
+            ivcWmUi.wmRolloutDriftL2 = m_IvcWmDriftL2;
+            ivcWmUi.wmEpistemicStd = m_IvcWmEpistemicStd;
+            ivcWmUi.gtReward = m_IvcLastGtReward;
+            ivcWmUi.predReward = m_IvcLastPredReward;
+            ivcWmUi.reanchorHorizon = &m_IvcReanchorHorizon;
+            ivcWmUi.numCarts = rt::IvcMohenjoDaroEnv::kNumCarts;
+            ivcWmUi.yieldedCarts = m_IvcEnv->yielded_carts_count();
+            ivcWmUi.minCartCitizenClearanceM = m_IvcEnv->min_cart_citizen_clearance_m();
+            ivcWmUi.maxRoadLateralErrorM = m_IvcEnv->max_road_lateral_error_m();
+            ivcWmUi.numCitizens = rt::IvcMohenjoDaroEnv::kNumCitizens;
+            const float* cit = m_IvcEnv->citizen_data();
+            for (int i = 0; i < rt::IvcMohenjoDaroEnv::kNumCitizens; ++i) {
+                const int role = static_cast<int>(std::lround(cit[static_cast<size_t>(i) * 6u + 5u]));
+                if (role == 0) ++ivcWmUi.dawnCount;
+                else if (role == 1) ++ivcWmUi.middayCount;
+                else ++ivcWmUi.duskCount;
+            }
+            ivcWmUi.onStepOnce = [this]() {
+                AdvanceOneIvcSimStep(/*forceSync=*/true);
+                if (m_RenderMode != RenderMode::RasterPBR && m_ViewportRenderer) {
+                    m_ViewportRenderer->ResetAccumulation();
+                }
+            };
+            ivcWmUi.onResetEpisode = [this]() {
+                const float curHour = m_Scene.environment.solar.solarHour;
+                m_IvcEnv->reset(2500ULL, m_IvcObs);
+                m_IvcEnv->set_solar_hour(curHour);
+                m_IvcEnv->set_auto_advance_solar(m_IvcAutoSolar);
+                m_IvcPredObs = m_IvcObs;
+                m_IvcRolloutStep = 0;
+                m_IvcWmDriftL2 = 0.0f;
+                SyncIvcEntitiesFromEnv(/*markPathTracerDirty=*/true);
+                if (m_ViewportRenderer) {
+                    m_ViewportRenderer->ResetAccumulation();
+                }
+            };
+        }
+        m_WorldModelPanel.OnImGuiRender(m_WorldModel, m_Scene, m_PlayingWM, m_IvcEnv ? &ivcWmUi : nullptr);
         if (m_IvcHotkeysEnabled || m_Scene.environment.solar.enabled) {
             RenderIvcHarappanPanel();
         }
@@ -845,6 +914,7 @@ private:
         m_PlayingWM = false;
         m_IvcEnv.reset();
         m_IvcPolicy.reset();
+        m_IvcWorldModel.reset();
         if (m_StageManager.LoadStageFromUsda(m_Scene, path)) {
             m_StagePanel.ClearSelection();
             m_IvcHotkeysEnabled = (path.string().find("mohenjo") != std::string::npos ||
@@ -894,13 +964,29 @@ private:
         return {};
     }
 
+    std::filesystem::path ResolveIvcWorldModelOnnxPath() const {
+        std::error_code ec;
+        const std::filesystem::path exeDir = std::filesystem::path(m_CLI.layoutIniArg).parent_path();
+        const std::array<std::filesystem::path, 3> candidates = {
+            std::filesystem::current_path(ec) / "assets" / "ivc" / "models" / "ivc_crowd_dynamics_wm.onnx",
+            exeDir / "assets" / "ivc" / "models" / "ivc_crowd_dynamics_wm.onnx",
+            exeDir.parent_path().parent_path() / "assets" / "ivc" / "models" / "ivc_crowd_dynamics_wm.onnx"
+        };
+        for (const auto& c : candidates) {
+            if (!c.empty() && std::filesystem::exists(c, ec)) {
+                return c;
+            }
+        }
+        return {};
+    }
+
     static float SampleMohenjoDaroGroundY(float x, float z) noexcept {
-        if (x >= -184.0f && x <= -66.0f && z >= -136.0f && z <= 136.0f) {
+        if (x >= -184.0f && x <= -66.8f && z >= -136.0f && z <= 136.0f) {
             return 7.52f;
         }
-        if (x >= -66.0f && x <= -23.0f && std::abs(z) <= 5.2f) {
-            const float u = std::clamp((-23.0f - x) / 43.0f, 0.0f, 1.0f);
-            return 0.25f + u * 7.25f;
+        if (x >= -66.8f && x <= -23.6f && std::abs(z) <= 5.0f) {
+            const float u = std::clamp((-23.6f - x) / 43.2f, 0.0f, 1.0f);
+            return 0.22f + u * 7.30f;
         }
         const float nx = std::clamp((240.0f - x) / 270.0f, 0.0f, 1.0f);
         const float nz = std::clamp((210.0f - z) / 420.0f, 0.0f, 1.0f);
@@ -912,6 +998,8 @@ private:
         m_IvcObs.assign(static_cast<size_t>(rt::IvcMohenjoDaroEnv::kObsDim), 0.0f);
         m_IvcAct.assign(static_cast<size_t>(rt::IvcMohenjoDaroEnv::kActDim), 0.0f);
         m_IvcEnv->reset(2500ULL, m_IvcObs);
+        m_IvcPredObs = m_IvcObs;
+        m_IvcRolloutStep = 0;
 
         m_IvcCartEntities.assign(static_cast<size_t>(rt::IvcMohenjoDaroEnv::kNumCarts), -1);
         m_IvcWheelEntities.assign(static_cast<size_t>(rt::IvcMohenjoDaroEnv::kNumWheels), -1);
@@ -945,6 +1033,20 @@ private:
                 }
             } catch (const std::exception& ex) {
                 RealityTransformer::Logger::Warn("Studio", std::string("IVC ONNX policy skipped: ") + ex.what());
+            }
+        }
+
+        const std::filesystem::path wmPath = ResolveIvcWorldModelOnnxPath();
+        if (!wmPath.empty()) {
+            try {
+                auto wmRunner = std::make_unique<rt::OnnxWorldModelRunner>(wmPath.string(), 2);
+                if (wmRunner->obs_dim() == static_cast<size_t>(rt::IvcMohenjoDaroEnv::kObsDim) &&
+                    wmRunner->act_dim() == static_cast<size_t>(rt::IvcMohenjoDaroEnv::kActDim)) {
+                    m_IvcWorldModel = std::move(wmRunner);
+                    RealityTransformer::Logger::Info("Studio", "Loaded Harappan ONNX crowd world model: " + wmPath.string());
+                }
+            } catch (const std::exception& ex) {
+                RealityTransformer::Logger::Warn("Studio", std::string("IVC ONNX world model skipped: ") + ex.what());
             }
         }
 
@@ -1007,6 +1109,63 @@ private:
         }
     }
 
+    void AdvanceOneIvcSimStep(bool forceSync) {
+        if (!m_IvcEnv) {
+            return;
+        }
+        using Clock = std::chrono::steady_clock;
+
+        if (m_IvcPolicy) {
+            const auto t0 = Clock::now();
+            m_IvcAct = m_IvcPolicy->act(m_IvcObs);
+            const float us = static_cast<float>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count());
+            m_IvcPolicyLatencyMs = 0.85f * m_IvcPolicyLatencyMs + 0.15f * (us * 0.001f);
+        } else {
+            std::fill(m_IvcAct.begin(), m_IvcAct.end(), 0.0f);
+        }
+
+        std::optional<rt::WorldModelStepOutput> wmPred;
+        if (m_IvcWorldModel) {
+            const int horizon = std::max(1, m_IvcReanchorHorizon);
+            if (m_IvcPredObs.size() != m_IvcObs.size() || (m_IvcRolloutStep % horizon) == 0) {
+                m_IvcPredObs = m_IvcObs;
+                m_IvcRolloutStep = 0;
+            }
+            const auto t0 = Clock::now();
+            wmPred = m_IvcWorldModel->step(m_IvcPredObs, m_IvcAct);
+            const float us = static_cast<float>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count());
+            m_IvcWmLatencyMs = 0.85f * m_IvcWmLatencyMs + 0.15f * (us * 0.001f);
+            ++m_IvcRolloutStep;
+        }
+
+        const auto outcome = m_IvcEnv->step(m_IvcAct, m_IvcObs);
+        m_IvcLastGtReward = outcome.reward;
+
+        if (wmPred.has_value() && wmPred->next_state_mean.size() == m_IvcObs.size()) {
+            m_IvcPredObs = std::move(wmPred->next_state_mean);
+            m_IvcLastPredReward = wmPred->pred_reward;
+            if (!wmPred->next_state_epistemic_std.empty()) {
+                m_IvcWmEpistemicStd = std::accumulate(
+                    wmPred->next_state_epistemic_std.begin(),
+                    wmPred->next_state_epistemic_std.end(),
+                    0.0f) / static_cast<float>(wmPred->next_state_epistemic_std.size());
+            }
+            float sqSum = 0.0f;
+            for (size_t k = 0; k < m_IvcObs.size(); ++k) {
+                const float d = m_IvcPredObs[k] - m_IvcObs[k];
+                sqSum += d * d;
+            }
+            m_IvcWmDriftL2 = std::sqrt(sqSum / static_cast<float>(std::max<size_t>(1, m_IvcObs.size())));
+        }
+
+        if (forceSync) {
+            m_Scene.environment.solar.solarHour = m_IvcEnv->solar_hour();
+            const bool needPTRebuild = (m_RenderMode != RealityTransformer::RenderMode::RasterPBR);
+            SyncIvcEntitiesFromEnv(needPTRebuild);
+            m_StageManager.SyncLiveTransformsFromScene(m_Scene);
+        }
+    }
+
     void StepIvcLiveSimulation(float deltaTime) {
         if (!m_IvcEnv) {
             return;
@@ -1015,23 +1174,12 @@ private:
         m_IvcStepAccumulator += std::clamp(deltaTime, 0.0f, 0.08f);
         int substeps = 0;
         while (m_IvcStepAccumulator >= dt && substeps < 3) {
-            if (m_IvcPolicy) {
-                m_IvcAct = m_IvcPolicy->act(m_IvcObs);
-            } else {
-                std::fill(m_IvcAct.begin(), m_IvcAct.end(), 0.0f);
-            }
-            m_IvcEnv->step(m_IvcAct, m_IvcObs);
+            AdvanceOneIvcSimStep(/*forceSync=*/false);
             m_IvcStepAccumulator -= dt;
             ++substeps;
         }
         if (substeps == 0 && m_CLI.headless) {
-            // In deterministic headless benchmark runs where deltaTime may be tiny on frame 0..N, advance 1 physics step
-            if (m_IvcPolicy) {
-                m_IvcAct = m_IvcPolicy->act(m_IvcObs);
-            } else {
-                std::fill(m_IvcAct.begin(), m_IvcAct.end(), 0.0f);
-            }
-            m_IvcEnv->step(m_IvcAct, m_IvcObs);
+            AdvanceOneIvcSimStep(/*forceSync=*/false);
             substeps = 1;
         }
         if (substeps > 0) {
@@ -1143,7 +1291,7 @@ private:
         if (ImGui::Checkbox("Enable 27.32N Sindh Solar Ephemeris", &solar.enabled)) {
             m_Scene.MarkEnvironmentDirty();
         }
-        if (ImGui::SliderFloat("Solar Hour (Local)", &solar.solarHour, 4.5f, 19.5f, "%.2f h")) {
+        if (ImGui::SliderFloat("Solar Hour (Local)", &solar.solarHour, 0.0f, 23.99f, "%.2f h")) {
             if (m_IvcEnv) {
                 m_IvcEnv->set_solar_hour(solar.solarHour);
             }
@@ -1216,14 +1364,26 @@ private:
     // Mature Harappan Mohenjo-daro Live Simulation & Hotkey Preset State
     std::unique_ptr<rt::IvcMohenjoDaroEnv> m_IvcEnv;
     std::unique_ptr<rt::OnnxPolicyRunner> m_IvcPolicy;
+    std::unique_ptr<rt::OnnxWorldModelRunner> m_IvcWorldModel;
     std::vector<float> m_IvcObs;
+    std::vector<float> m_IvcPredObs;
     std::vector<float> m_IvcAct;
     std::vector<int32_t> m_IvcCartEntities;
     std::vector<int32_t> m_IvcWheelEntities;
     std::vector<int32_t> m_IvcZebuEntities;
     std::vector<int32_t> m_IvcCitizenEntities;
     std::array<bool, 4> m_PrevIvcPresetKeyDown{ false, false, false, false };
+    bool m_PrevIvcPauseKeyDown = false;
+    bool m_PrevIvcStepKeyDown = false;
     float m_IvcStepAccumulator = 0.0f;
+    float m_IvcPolicyLatencyMs = 0.0f;
+    float m_IvcWmLatencyMs = 0.0f;
+    float m_IvcWmDriftL2 = 0.0f;
+    float m_IvcWmEpistemicStd = 0.0f;
+    float m_IvcLastGtReward = 0.0f;
+    float m_IvcLastPredReward = 0.0f;
+    int m_IvcRolloutStep = 0;
+    int m_IvcReanchorHorizon = 20;
     int m_ActiveIvcPreset = 1;
     bool m_IvcHotkeysEnabled = false;
     bool m_IvcCameraLocked = false;

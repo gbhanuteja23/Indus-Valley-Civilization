@@ -79,16 +79,28 @@ IvcMohenjoDaroEnv::IvcMohenjoDaroEnv(const PhysicsRegimeConfig& config)
     street_nodes_.push_back({ -103.0f, 7.52f, -46.0f });                                 // 42: Great Bath Precinct
     street_nodes_.push_back({ -136.0f, 7.52f, -34.0f });                                 // 43: Citadel Granary Bay
 
-    // Closed haulage loops along the 9.0 m wide avenues & Central East Avenue (Z = 0)
+    // Closed orthogonal haulage loops strictly along the 9.0 m wide N-S avenues & Central East Avenue (Z = 0)
     cart_routes_ = {
-        // Loop 0: First Street <-> Second Street Merchant Grain Circuit
-        { { 46.0f, 0.0f, -165.0f }, { 46.0f, 0.0f, 0.0f }, { 122.0f, 0.0f, 0.0f }, { 122.0f, 0.0f, -165.0f } },
-        // Loop 1: First Street South <-> Western Citadel Ramp Plaza Circuit
-        { { 46.0f, 0.0f, 165.0f }, { 46.0f, 0.0f, 0.0f }, { -18.0f, 0.0f, 0.0f }, { -18.0f, 0.0f, 165.0f } },
-        // Loop 2: Second Street <-> Third Street Pottery & River-Dock Logistics Circuit
-        { { 122.0f, 0.0f, 160.0f }, { 122.0f, 0.0f, 0.0f }, { 198.0f, 0.0f, 0.0f }, { 198.0f, 0.0f, 160.0f } },
-        // Loop 3: Western Boulevard North <-> Third Street North Cross-Town Haulage
-        { { -18.0f, 0.0f, -160.0f }, { -18.0f, 0.0f, 0.0f }, { 198.0f, 0.0f, 0.0f }, { 198.0f, 0.0f, -160.0f } },
+        // Loop 0: First Street North <-> Central Avenue <-> Second Street North Grain Circuit
+        {
+            {  46.0f, 0.0f, -158.0f }, {  46.0f, 0.0f,    0.0f }, { 122.0f, 0.0f,    0.0f },
+            { 122.0f, 0.0f, -158.0f }, { 122.0f, 0.0f,    0.0f }, {  46.0f, 0.0f,    0.0f }
+        },
+        // Loop 1: First Street South <-> Central Avenue <-> Western Citadel Ramp Plaza Circuit
+        {
+            {  46.0f, 0.0f,  158.0f }, {  46.0f, 0.0f,    0.0f }, { -18.0f, 0.0f,    0.0f },
+            { -18.0f, 0.0f,  158.0f }, { -18.0f, 0.0f,    0.0f }, {  46.0f, 0.0f,    0.0f }
+        },
+        // Loop 2: Second Street South <-> Central Avenue <-> Third Street Pottery & Dock Circuit
+        {
+            { 122.0f, 0.0f,  156.0f }, { 122.0f, 0.0f,    0.0f }, { 198.0f, 0.0f,    0.0f },
+            { 198.0f, 0.0f,  156.0f }, { 198.0f, 0.0f,    0.0f }, { 122.0f, 0.0f,    0.0f }
+        },
+        // Loop 3: Western Boulevard North <-> Central Avenue <-> Third Street North Cross-Town Haulage
+        {
+            { -18.0f, 0.0f, -156.0f }, { -18.0f, 0.0f,    0.0f }, { 198.0f, 0.0f,    0.0f },
+            { 198.0f, 0.0f, -156.0f }, { 198.0f, 0.0f,    0.0f }, { -18.0f, 0.0f,    0.0f }
+        },
     };
 }
 
@@ -164,8 +176,8 @@ void IvcMohenjoDaroEnv::build_static_city_colliders() {
     const float ramp_angle = std::atan2(7.25f, 43.0f);
     BodyDesc ramp{};
     ramp.shape = PrimitiveType::Box;
-    ramp.half_extents = { 22.2f, 0.45f, 4.8f };
-    ramp.position = { -44.5f, 3.65f, 0.0f };
+    ramp.half_extents = { 21.6f, 0.42f, 4.6f };
+    ramp.position = { -45.2f, 3.52f, 0.0f }; // Flush toe at X = -23.6 m, outside Western Blvd carriageway!
     ramp.rotation = quat_axis_angle(0.0f, 0.0f, 1.0f, -ramp_angle);
     ramp.friction = 0.85f;
     ramp.restitution = 0.02f;
@@ -173,7 +185,7 @@ void IvcMohenjoDaroEnv::build_static_city_colliders() {
     ramp.label = "EasternCitadelRamp";
     backend_->create_body(ramp);
 
-    // 3. Urban Insulae (36 residential/workshop block colliders bounding the 9.0 m avenues & 3.0 m E-W lanes)
+    // 3. Urban Insulae (residential/workshop block colliders bounding the 9.0 m avenues & 3.0 m E-W lanes)
     const std::array<std::pair<float, float>, 4> x_bands = {{
         { -11.5f,  39.5f },
         {  52.5f, 115.5f },
@@ -200,6 +212,71 @@ void IvcMohenjoDaroEnv::build_static_city_colliders() {
             blk.is_static = true;
             blk.label = "UrbanBlockCollider";
             backend_->create_body(blk);
+        }
+    }
+
+    // 4. Continuous Roadside Brick-Drain Curbs (+/- 4.35 m) & Indigenous Harappan Tree-Trunk Obstacles
+    // Physically confines all 14 Jolt wheeled carts strictly within the 9.0 m avenues (with open Central Ave intersections)!
+    auto add_curb_wall = [&](float cx, float cz, float hx, float hz, const char* label) {
+        BodyDesc cb{};
+        cb.shape = PrimitiveType::Box;
+        cb.half_extents = { hx, 1.1f, hz };
+        cb.position = { cx, 1.3f, cz };
+        cb.friction = 0.20f;
+        cb.restitution = 0.01f;
+        cb.is_static = true;
+        cb.label = label;
+        backend_->create_body(cb);
+    };
+    const std::array<float, 4> ave_xs = { -18.0f, 46.0f, 122.0f, 198.0f };
+    for (size_t ai = 0; ai < ave_xs.size(); ++ai) {
+        const float ax = ave_xs[ai];
+        // North arm (Z in [-184 .. -4.6]) and South arm (Z in [+4.6 .. +184])
+        // On West edge of Western Blvd (-18 - 4.35) and East edge of Third St (198 + 4.35), close across Z=0 too!
+        if (ai == 0) {
+            add_curb_wall(ax - 4.35f, 0.0f, 0.30f, 184.0f, "WestBlvd_WestDrainCurb");
+        } else {
+            add_curb_wall(ax - 4.35f, -94.3f, 0.30f, 89.7f, "Avenue_WestDrainCurb_N");
+            add_curb_wall(ax - 4.35f, +94.3f, 0.30f, 89.7f, "Avenue_WestDrainCurb_S");
+        }
+        if (ai + 1 == ave_xs.size()) {
+            add_curb_wall(ax + 4.35f, 0.0f, 0.30f, 184.0f, "ThirdSt_EastDrainCurb");
+        } else {
+            add_curb_wall(ax + 4.35f, -94.3f, 0.30f, 89.7f, "Avenue_EastDrainCurb_N");
+            add_curb_wall(ax + 4.35f, +94.3f, 0.30f, 89.7f, "Avenue_EastDrainCurb_S");
+        }
+    }
+    // Central East-West Avenue (Z = 0) drain curbs between the 4 N-S avenues
+    const std::array<std::pair<float, float>, 3> ew_spans = {{
+        { -18.0f + 4.65f,  46.0f - 4.65f },
+        {  46.0f + 4.65f, 122.0f - 4.65f },
+        { 122.0f + 4.65f, 198.0f - 4.65f }
+    }};
+    for (const auto& [sx0, sx1] : ew_spans) {
+        const float mid_x = 0.5f * (sx0 + sx1);
+        const float half_x = 0.5f * (sx1 - sx0);
+        add_curb_wall(mid_x, -4.35f, half_x, 0.30f, "CentralAve_NorthDrainCurb");
+        add_curb_wall(mid_x, +4.35f, half_x, 0.30f, "CentralAve_SouthDrainCurb");
+    }
+    add_curb_wall(90.0f, -184.0f, 125.0f, 0.55f, "NorthPerimeter_GateCurb");
+    add_curb_wall(90.0f, +184.0f, 125.0f, 0.55f, "SouthPerimeter_GateCurb");
+
+    // Register roadside Pipal & Neem tree obstacle trunks lining Western Boulevard & Third Street outer edges
+    tree_obstacles_.clear();
+    for (float tz = -172.0f; tz <= 172.0f; tz += 22.0f) {
+        if (std::abs(tz) < 10.5f) continue; // Keep Citadel Ramp plaza clear
+        tree_obstacles_.push_back({ -23.8f, tz, 0.85f });
+        tree_obstacles_.push_back({ 203.8f, tz, 0.85f });
+        for (float tx_pos : { -23.8f, 203.8f }) {
+            BodyDesc tr{};
+            tr.shape = PrimitiveType::Cylinder;
+            tr.half_extents = { 0.45f, 2.2f, 0.45f };
+            tr.position = { tx_pos, 2.4f, tz };
+            tr.friction = 0.45f;
+            tr.restitution = 0.02f;
+            tr.is_static = true;
+            tr.label = "HarappanTreeObstacle";
+            backend_->create_body(tr);
         }
     }
 
@@ -388,6 +465,9 @@ void IvcMohenjoDaroEnv::init_citizens(uint64_t seed) {
 void IvcMohenjoDaroEnv::reset(uint64_t seed, std::span<float> obs_out) {
     step_count_ = 0;
     sim_time_sec_ = 0.0;
+    yielded_carts_count_ = 0;
+    min_cart_citizen_clearance_m_ = 99.0f;
+    max_road_lateral_error_m_ = 0.0f;
     backend_->reset_world(config_);
     build_static_city_colliders();
     spawn_wheeled_bullock_carts(seed);
@@ -395,7 +475,31 @@ void IvcMohenjoDaroEnv::reset(uint64_t seed, std::span<float> obs_out) {
     sync_tensors_and_obs(obs_out);
 }
 
+float IvcMohenjoDaroEnv::signed_corridor_lateral_offset(float x, float z, float fwd_x, float fwd_z) noexcept {
+    // Nearest avenue centerline distance in the cart's right-hand frame (+ = right of centerline, - = left)
+    const std::array<float, 4> ns_x = { -18.0f, 46.0f, 122.0f, 198.0f };
+    float best_ns_dx = x - ns_x[0];
+    for (float ax : ns_x) {
+        if (std::abs(x - ax) < std::abs(best_ns_dx)) {
+            best_ns_dx = x - ax;
+        }
+    }
+    const float ew_dz = z - 0.0f; // Central East-West Avenue at Z = 0
+
+    // Pick whichever corridor the cart is aligned with (or inside an intersection box)
+    if (std::abs(ew_dz) < 5.2f && std::abs(fwd_x) > std::abs(fwd_z)) {
+        // Driving East (+X -> right is +Z) or West (-X -> right is -Z)
+        return (fwd_x >= 0.0f) ? ew_dz : -ew_dz;
+    }
+    // Driving South (+Z -> right is -X) or North (-Z -> right is +X)
+    return (fwd_z >= 0.0f) ? -best_ns_dx : best_ns_dx;
+}
+
 void IvcMohenjoDaroEnv::step_carts(std::span<const float> action, float dt) {
+    int yielded_now = 0;
+    float max_lat_err = 0.0f;
+    float min_ped_clear = 99.0f;
+
     for (size_t i = 0; i < carts_.size(); ++i) {
         CartAgent& cart = carts_[i];
         const BodyPose cp = backend_->get_body_pose(cart.chassis);
@@ -408,58 +512,136 @@ void IvcMohenjoDaroEnv::step_carts(std::span<const float> action, float dt) {
         const float dx = wp[0] - cp.pos[0];
         const float dz = wp[2] - cp.pos[2];
         const float dist = std::sqrt(dx * dx + dz * dz);
-        if (dist < 4.8f) {
+        // Smooth early turn-in before intersection center so 120 kg cart + draft pole never overshoots outer curb!
+        if (dist < 6.2f) {
             cart.waypoint_idx = (cart.waypoint_idx + 1u) % route.size();
         }
 
         const auto& target = route[cart.waypoint_idx];
-        // Right-hand Harappan lane offset (+1.45 m) so opposing bullock carts pass cleanly on 9.0 m avenues!
+        // Compact right-hand Harappan lane offset (+0.95 m) keeping outer wheel >2.3 m inside 4.05 m drain curb!
         const float dir_len = std::max(std::sqrt((target[0] - cp.pos[0]) * (target[0] - cp.pos[0]) +
                                                  (target[2] - cp.pos[2]) * (target[2] - cp.pos[2])), 1e-3f);
         const float ux = (target[0] - cp.pos[0]) / dir_len;
         const float uz = (target[2] - cp.pos[2]) / dir_len;
-        // Right-hand normal to (ux, 0, uz) in RH Y-up is (-uz, 0, ux)
-        const float aim_x = target[0] - uz * 1.45f;
-        const float aim_z = target[2] + ux * 1.45f;
+        const float aim_x = target[0] - uz * 0.95f;
+        const float aim_z = target[2] + ux * 0.95f;
+
+        // Nearest point on the orthogonal 9.0 m avenue network (N-S avenues X in {-18, 46, 122, 198} & Central E-W Z=0)
+        const std::array<float, 4> ns_x = { -18.0f, 46.0f, 122.0f, 198.0f };
+        float corr_x = cp.pos[0];
+        float corr_z = 0.0f;
+        float min_corridor_abs = std::abs(cp.pos[2]); // dist to Central E-W Avenue (Z = 0)
+        for (float ax : ns_x) {
+            const float dx_ns = std::abs(cp.pos[0] - ax);
+            if (dx_ns < min_corridor_abs) {
+                min_corridor_abs = dx_ns;
+                corr_x = ax;
+                corr_z = cp.pos[2];
+            }
+        }
+        max_lat_err = std::max(max_lat_err, min_corridor_abs);
 
         const float desired_yaw = std::atan2(aim_x - cp.pos[0], aim_z - cp.pos[2]);
         const float cur_yaw = std::atan2(fwd.x, fwd.z);
         const float yaw_err = wrap_angle(desired_yaw - cur_yaw);
 
-        // Inter-cart headway braking
-        float headway_scale = 1.0f;
+        // 1. Coordinate-free Road-Edge & Roadside Tree Obstacle Trigger Logic:
+        // Note: `right` = quat_rotate(q, +X), and +Y yaw torque rotates `fwd` (+Z) TOWARD `right` (+X).
+        float edge_restore_steer = 0.0f;
+        if (min_corridor_abs > 1.55f) {
+            const float to_cx = corr_x - cp.pos[0];
+            const float to_cz = corr_z - cp.pos[2];
+            const float pull_toward_local_x = (to_cx * right.x + to_cz * right.z) / std::max(min_corridor_abs, 1e-3f);
+            edge_restore_steer += pull_toward_local_x * (min_corridor_abs - 1.55f) * 2.15f;
+        }
+        for (const auto& tr : tree_obstacles_) {
+            const float tx = tr[0] - cp.pos[0];
+            const float tz = tr[1] - cp.pos[2];
+            const float td2 = tx * tx + tz * tz;
+            if (td2 < 36.0f && td2 > 1e-4f) {
+                const float ahead_t = tx * fwd.x + tz * fwd.z;
+                const float lat_t = tx * right.x + tz * right.z;
+                if (ahead_t > -0.5f && ahead_t < 5.5f && std::abs(lat_t) < 2.6f) {
+                    edge_restore_steer += (lat_t >= 0.0f ? -0.95f : +0.95f) * (1.0f - ahead_t / 6.0f);
+                }
+            }
+        }
+
+        // 2. Inter-cart headway braking + single-axle in-place turnaround / 90-degree corner moderation
+        float headway_scale = (std::abs(yaw_err) > 1.05f)
+            ? 0.08f
+            : ((std::abs(yaw_err) > 0.42f) ? 0.50f : 1.0f);
         for (size_t j = 0; j < carts_.size(); ++j) {
             if (j == i) continue;
             const BodyPose op = backend_->get_body_pose(carts_[j].chassis);
             const float rx = op.pos[0] - cp.pos[0];
             const float rz = op.pos[2] - cp.pos[2];
             const float rdist = std::sqrt(rx * rx + rz * rz);
-            if (rdist < 8.5f && rdist > 1e-3f) {
+            if (rdist < 9.5f && rdist > 1e-3f) {
                 const float ahead_dot = (rx * fwd.x + rz * fwd.z) / rdist;
-                if (ahead_dot > 0.65f) {
-                    headway_scale = std::min(headway_scale, std::clamp((rdist - 4.2f) / 4.3f, 0.0f, 1.0f));
+                if (ahead_dot > 0.58f) {
+                    headway_scale = std::min(headway_scale, std::clamp((rdist - 5.0f) / 4.5f, 0.0f, 1.0f));
                 }
             }
         }
+
+        // 3. Full [Chassis + Draft Pole + Yoked Zebu Team] Pedestrian Safety Capsule Braking (0 m/s halt!)
+        // Chassis extends [-1.1..+1.1 m], Zebu team extends up to +3.45 m ahead of chassis center.
+        bool yielded_ped = false;
+        auto check_pedestrian = [&](float px, float pz) {
+            const float rx = px - cp.pos[0];
+            const float rz = pz - cp.pos[2];
+            const float ahead = rx * fwd.x + rz * fwd.z;
+            const float lat = std::abs(rx * right.x + rz * right.z);
+            // Compute minimum clearance to 2-disk capsule (chassis @ 0.0, zebus @ +2.45 m)
+            const float d_ch = std::sqrt(rx * rx + rz * rz);
+            const float zbx = rx - fwd.x * 2.45f;
+            const float zbz = rz - fwd.z * 2.45f;
+            const float d_zb = std::sqrt(zbx * zbx + zbz * zbz);
+            min_ped_clear = std::min(min_ped_clear, std::min(d_ch, d_zb));
+
+            if (ahead > -0.6f && ahead < 6.4f && lat < 1.85f) {
+                const float ped_scale = std::clamp((ahead - 4.15f) / 2.25f, 0.0f, 1.0f);
+                if (ped_scale < 0.35f) {
+                    yielded_ped = true;
+                }
+                headway_scale = std::min(headway_scale, ped_scale);
+            }
+        };
+        for (const auto& cit : citizens_) {
+            check_pedestrian(cit.x, cit.z);
+        }
+        if (player_avatar_active_) {
+            check_pedestrian(player_avatar_x_, player_avatar_z_);
+        }
+        cart.yielded_to_crowd = yielded_ped;
+        if (yielded_ped) {
+            ++yielded_now;
+        }
+
         // Dusk/Night park slowdown
         if (solar_hour_ >= 19.2f || solar_hour_ < 5.2f) {
             headway_scale *= 0.25f;
         }
 
-        // Blend external Python/ONNX policy action adjustments with pure-pursuit route guidance
+        // 4. Blend external Python/ONNX policy action adjustments (capable of full 0 m/s braking when ext_thr < 0!)
         float ext_thr = 0.0f;
         float ext_str = 0.0f;
         if (action.size() >= static_cast<size_t>((i + 1) * 2)) {
             ext_thr = std::clamp(action[i * 2 + 0], -1.0f, 1.0f);
             ext_str = std::clamp(action[i * 2 + 1], -1.0f, 1.0f);
         }
+        const float policy_spd_factor = (ext_thr >= 0.0f)
+            ? (1.0f + 0.25f * ext_thr)
+            : std::max(0.0f, 1.0f + 1.45f * ext_thr);
 
         const float fwd_speed = cp.lin_vel[0] * fwd.x + cp.lin_vel[2] * fwd.z;
         const float lat_speed = cp.lin_vel[0] * right.x + cp.lin_vel[2] * right.z;
 
-        const float target_spd = cart.cruise_speed * headway_scale * (1.0f + 0.25f * ext_thr);
-        const float drive_force = std::clamp((target_spd - fwd_speed) * 420.0f, -520.0f, 620.0f);
-        const float lateral_grip_force = -lat_speed * 560.0f;
+        const float target_spd = cart.cruise_speed * headway_scale * policy_spd_factor;
+        const float brake_gain = (target_spd < 0.15f) ? 680.0f : 440.0f;
+        const float drive_force = std::clamp((target_spd - fwd_speed) * brake_gain, -860.0f, 620.0f);
+        const float lateral_grip_force = -lat_speed * 640.0f;
 
         backend_->apply_force(
             cart.chassis,
@@ -469,20 +651,28 @@ void IvcMohenjoDaroEnv::step_carts(std::span<const float> action, float dt) {
                 fwd.z * drive_force + right.z * lateral_grip_force
             });
 
-        // Apply wheel axle drive torque on hinge-constrained left/right solid wooden wheels
+        // Apply wheel axle drive/brake torque on hinge-constrained left/right solid wooden wheels
         const float wheel_torque = drive_force * 0.14f;
         const Vec3 torque_vec{ right.x * wheel_torque, right.y * wheel_torque, right.z * wheel_torque };
         backend_->apply_torque(cart.wheel_left, torque_vec);
         backend_->apply_torque(cart.wheel_right, torque_vec);
 
-        // Yaw steering + upright roll/pitch stabilization (simulating rigid draft-pole yoke attached to zebu team)
-        const float steer_cmd = std::clamp(yaw_err * 1.85f + 0.35f * ext_str, -1.4f, 1.4f);
-        const float yaw_torque = (steer_cmd - cp.ang_vel[1]) * 310.0f;
+        // Note: in RH Y-up, +Y torque rotates +Z toward +X (left when right = (-1,0,0)? Wait: cross((0,1,0), (0,0,1)) = (+1,0,0)!
+        //Wait: let's verify quat_rotate(quat_axis_angle(0,1,0, +0.1), (0,0,1)):
+        // tx = 2*(qy*1 - 0) = +2*sin(0.05), v.x = qw*tx = +sin(0.1) > 0, and right at yaw=0 is quat_rotate(I, (1,0,0)) = (+1,0,0)!
+        // So +Y torque increases atan2(fwd.x, fwd.z), rotating fwd TOWARD `right = (+1,0,0)`!
+        // Therefore, when `signed_lat > 2.35` (cart is too far toward `right`), `edge_restore_steer < 0` reduces yaw, steering AWAY from `right` back toward centerline! Exact match!)
+        const float steer_cmd = std::clamp(yaw_err * 2.35f + edge_restore_steer + 0.30f * ext_str, -2.1f, 2.1f);
+        const float yaw_torque = (steer_cmd - cp.ang_vel[1]) * 340.0f;
         const Vec3 up_world = quat_rotate(q, Vec3{ 0.0f, 1.0f, 0.0f });
-        const float roll_corr = -up_world.x * 480.0f - cp.ang_vel[2] * 65.0f;
-        const float pitch_corr = up_world.z * 480.0f - cp.ang_vel[0] * 65.0f;
+        const float roll_corr = -up_world.x * 540.0f - cp.ang_vel[2] * 75.0f;
+        const float pitch_corr = up_world.z * 540.0f - cp.ang_vel[0] * 75.0f;
         backend_->apply_torque(cart.chassis, Vec3{ pitch_corr, yaw_torque, roll_corr });
     }
+
+    yielded_carts_count_ = yielded_now;
+    max_road_lateral_error_m_ = max_lat_err;
+    min_cart_citizen_clearance_m_ = min_ped_clear;
     (void)dt;
 }
 
@@ -498,6 +688,12 @@ void IvcMohenjoDaroEnv::step_citizens(float dt) {
         active_role = 1;
     }
 
+    // Distributed 8-point plaza stroll ring so arrived citizens circulate naturally instead of clumping on 1 point
+    static constexpr std::array<std::array<float, 2>, 8> kPlazaRing = {{
+        {  3.4f,  0.0f }, {  2.4f,  2.4f }, {  0.0f,  3.4f }, { -2.4f,  2.4f },
+        { -3.4f,  0.0f }, { -2.4f, -2.4f }, {  0.0f, -3.4f }, {  2.4f, -2.4f }
+    }};
+
     for (size_t i = 0; i < citizens_.size(); ++i) {
         CitizenAgent& c = citizens_[i];
         c.schedule_role = active_role;
@@ -507,7 +703,6 @@ void IvcMohenjoDaroEnv::step_citizens(float dt) {
 
         if (c.current_target_node != desired_goal) {
             c.current_target_node = desired_goal;
-            // Snap next hop from closest street node
             int closest = 0;
             float best_d2 = 1e18f;
             for (int n = 0; n < kNumStreetNodes; ++n) {
@@ -520,47 +715,88 @@ void IvcMohenjoDaroEnv::step_citizens(float dt) {
                 }
             }
             c.next_hop_node = compute_next_graph_hop(closest, c.current_target_node);
+            c.stroll_phase = static_cast<int>(i % 8u);
         }
 
-        const auto& hop = street_nodes_[static_cast<size_t>(std::clamp(c.next_hop_node, 0, kNumStreetNodes - 1))];
-        const float goal_x = hop[0] + c.lane_offset * 0.75f;
-        const float goal_z = hop[2] + ((static_cast<int>(i % 7) - 3) * 0.55f);
+        const int hop_idx = std::clamp(c.next_hop_node, 0, kNumStreetNodes - 1);
+        const auto& hop = street_nodes_[static_cast<size_t>(hop_idx)];
 
-        float dx = goal_x - c.x;
-        float dz = goal_z - c.z;
+        float goal_x = hop[0];
+        float goal_z = hop[2];
+        if (hop_idx == c.current_target_node) {
+            // Wide perimeter circulation around well / Great Bath forecourt / bazaar plaza
+            const auto& ring = kPlazaRing[static_cast<size_t>((c.stroll_phase + static_cast<int>(i)) & 7)];
+            const float radius_scale = (hop_idx >= 42) ? 1.85f : 1.15f;
+            goal_x += ring[0] * radius_scale;
+            goal_z += ring[1] * radius_scale;
+        } else if (hop_idx == 5 || hop_idx == 40 || hop_idx == 41) {
+            // Dedicated bidirectional pedestrian lanes across the 9.2 m Citadel Ramp & Western Blvd crossing
+            // Ascending to Citadel (current_target_node >= 41): north side Z in [-3.4..-1.1]
+            // Descending to Lower Town (current_target_node < 40): south side Z in [+1.1..+3.4]
+            const bool ascending = (c.current_target_node >= 41);
+            const float lane_band = 1.15f + (static_cast<float>(i % 5u) * 0.48f);
+            goal_z += ascending ? -lane_band : +lane_band;
+            goal_x += (static_cast<float>((i / 5u) % 5u) - 2.0f) * 0.75f;
+        } else {
+            // Walk preferentially along the outer drain-side pedestrian walkways (+/- 2.7..3.6 m from street center)
+            const float side = (c.lane_offset >= 0.0f) ? 1.0f : -1.0f;
+            const float walk_lane = side * (2.65f + 0.22f * static_cast<float>(i % 4u));
+            goal_x += walk_lane;
+            goal_z += ((static_cast<int>(i % 9u) - 4) * 0.65f);
+        }
+
+        const float dx = goal_x - c.x;
+        const float dz = goal_z - c.z;
         const float dist = std::sqrt(dx * dx + dz * dz);
 
-        if (dist < 2.2f) {
+        if (dist < 1.85f) {
             if (c.next_hop_node != c.current_target_node) {
                 c.next_hop_node = compute_next_graph_hop(c.next_hop_node, c.current_target_node);
             } else {
-                // Local courtyard / market plaza milling circulation
-                c.lane_offset = -c.lane_offset;
+                c.stroll_phase = (c.stroll_phase + 1) & 7;
             }
         }
 
         float vx = 0.0f;
         float vz = 0.0f;
-        if (dist > 0.25f) {
-            const float spd = (dist < 2.5f && c.next_hop_node == c.current_target_node)
-                ? (c.preferred_speed * 0.35f)
+        if (dist > 0.15f) {
+            const float spd = (c.next_hop_node == c.current_target_node)
+                ? (c.preferred_speed * 0.52f)
                 : c.preferred_speed;
             vx = (dx / dist) * spd;
             vz = (dz / dist) * spd;
         }
 
-        // Reciprocal avoidance away from approaching Jolt bullock carts (step aside toward covered roadside brick drains!)
+        // Lateral avoidance away from the FULL 3-disk Bullock-Cart + Draft-Pole + Zebu capsule!
         for (int ci = 0; ci < kNumCarts; ++ci) {
-            const float cx = cart_tensor_[static_cast<size_t>(ci) * 13u + 0u];
-            const float cz = cart_tensor_[static_cast<size_t>(ci) * 13u + 2u];
-            const float rx = c.x - cx;
-            const float rz = c.z - cz;
+            const float* ct = cart_tensor_.data() + static_cast<size_t>(ci) * 13u;
+            const float* zt = zebu_tensor_.data() + static_cast<size_t>(ci) * 7u;
+            const std::array<std::array<float, 2>, 3> capsule_pts = {{
+                { ct[0], ct[2] },
+                { 0.5f * (ct[0] + zt[0]), 0.5f * (ct[2] + zt[2]) },
+                { zt[0], zt[2] }
+            }};
+            for (const auto& kp : capsule_pts) {
+                const float rx = c.x - kp[0];
+                const float rz = c.z - kp[1];
+                const float d2 = rx * rx + rz * rz;
+                if (d2 < 20.25f && d2 > 1e-5f) { // within 4.5 m of chassis, yoke, or zebu bullocks
+                    const float d = std::sqrt(d2);
+                    const float repel = (4.5f - d) / 4.5f;
+                    vx += (rx / d) * repel * 3.6f;
+                    vz += (rz / d) * repel * 3.6f;
+                }
+            }
+        }
+
+        if (player_avatar_active_) {
+            const float rx = c.x - player_avatar_x_;
+            const float rz = c.z - player_avatar_z_;
             const float d2 = rx * rx + rz * rz;
-            if (d2 < 30.25f && d2 > 1e-4f) { // within 5.5 m radius
+            if (d2 < 4.0f && d2 > 1e-5f) {
                 const float d = std::sqrt(d2);
-                const float repel = (5.5f - d) / 5.5f;
-                vx += (rx / d) * repel * 2.4f;
-                vz += (rz / d) * repel * 2.4f;
+                vx += (rx / d) * ((2.0f - d) * 2.2f);
+                vz += (rz / d) * ((2.0f - d) * 2.2f);
             }
         }
 
@@ -575,6 +811,88 @@ void IvcMohenjoDaroEnv::step_citizens(float dt) {
         }
         c.x += vx * dt;
         c.z += vz * dt;
+    }
+
+    // Fast O(N) 2D Spatial-Hash Pairwise Citizen Separation (2 Gauss-Seidel passes, minDist = 0.84 m -> ZERO stacking/flicker!)
+    static constexpr float kMinCitizenDist = 0.84f;
+    static constexpr float kMinDistSq = kMinCitizenDist * kMinCitizenDist;
+    static constexpr float kInvCell = 1.0f / 1.5f;
+    static constexpr int kHashBuckets = 512;
+
+    std::array<int, kHashBuckets> head{};
+    std::array<int, kNumCitizens> next_in_bucket{};
+    auto hash_cell = [](int gx, int gz) noexcept -> int {
+        const uint32_t h = static_cast<uint32_t>(gx * 73856093) ^ static_cast<uint32_t>(gz * 19349663);
+        return static_cast<int>(h & static_cast<uint32_t>(kHashBuckets - 1));
+    };
+
+    for (int pass = 0; pass < 2; ++pass) {
+        head.fill(-1);
+        for (int i = 0; i < kNumCitizens; ++i) {
+            const int gx = static_cast<int>(std::floor(citizens_[static_cast<size_t>(i)].x * kInvCell));
+            const int gz = static_cast<int>(std::floor(citizens_[static_cast<size_t>(i)].z * kInvCell));
+            const int b = hash_cell(gx, gz);
+            next_in_bucket[static_cast<size_t>(i)] = head[static_cast<size_t>(b)];
+            head[static_cast<size_t>(b)] = i;
+        }
+
+        for (int i = 0; i < kNumCitizens; ++i) {
+            CitizenAgent& ci = citizens_[static_cast<size_t>(i)];
+            const int gx = static_cast<int>(std::floor(ci.x * kInvCell));
+            const int gz = static_cast<int>(std::floor(ci.z * kInvCell));
+
+            for (int ox = -1; ox <= 1; ++ox) {
+                for (int oz = -1; oz <= 1; ++oz) {
+                    const int b = hash_cell(gx + ox, gz + oz);
+                    for (int j = head[static_cast<size_t>(b)]; j != -1; j = next_in_bucket[static_cast<size_t>(j)]) {
+                        if (j <= i) continue;
+                        CitizenAgent& cj = citizens_[static_cast<size_t>(j)];
+                        float dx = ci.x - cj.x;
+                        float dz = ci.z - cj.z;
+                        const float d2 = dx * dx + dz * dz;
+                        if (d2 < kMinDistSq) {
+                            float d = std::sqrt(d2);
+                            if (d < 1e-4f) {
+                                const float ang = static_cast<float>((i * 37 + j * 13) & 255) * (kTwoPi / 256.0f);
+                                dx = std::cos(ang);
+                                dz = std::sin(ang);
+                                d = 1.0f;
+                            }
+                            const float push = 0.52f * (kMinCitizenDist - d);
+                            const float nx = dx / d;
+                            const float nz = dz / d;
+                            ci.x += nx * push;
+                            ci.z += nz * push;
+                            cj.x -= nx * push;
+                            cj.z -= nz * push;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Hard push-out from active cart + zebu capsules so citizens never intersect a bullock cart even when halted
+    for (auto& c : citizens_) {
+        for (int ci = 0; ci < kNumCarts; ++ci) {
+            const float* ct = cart_tensor_.data() + static_cast<size_t>(ci) * 13u;
+            const float* zt = zebu_tensor_.data() + static_cast<size_t>(ci) * 7u;
+            const std::array<std::array<float, 3>, 2> bodies = {{
+                { ct[0], ct[2], 1.45f },
+                { zt[0], zt[2], 1.35f }
+            }};
+            for (const auto& bd : bodies) {
+                const float rx = c.x - bd[0];
+                const float rz = c.z - bd[1];
+                const float d2 = rx * rx + rz * rz;
+                if (d2 < bd[2] * bd[2]) {
+                    const float d = std::max(std::sqrt(d2), 1e-4f);
+                    const float push = bd[2] - d;
+                    c.x += (rx / d) * push;
+                    c.z += (rz / d) * push;
+                }
+            }
+        }
         c.y = sample_ground_elevation(c.x, c.z);
     }
 }
