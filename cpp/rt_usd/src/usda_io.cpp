@@ -1213,6 +1213,30 @@ private:
             } else if (attrName == "inputs:opacity") {
                 double v = 1.0;
                 if (ParseDouble(v)) sh.opacity = static_cast<float>(v);
+            } else if (attrName == "inputs:opacity.connect") {
+                sh.alpha_cutout = true;
+                sh.double_sided = true;
+            } else if (attrName == "inputs:opacityThreshold") {
+                double v = 0.0;
+                if (ParseDouble(v) && v > 0.01) {
+                    sh.alpha_cutout = true;
+                    sh.double_sided = true;
+                }
+            } else if (attrName == "inputs:emissiveIntensity") {
+                double v = 0.0;
+                if (ParseDouble(v)) sh.emissive_intensity = static_cast<float>(v);
+            } else if (attrName == "inputs:alphaCutout") {
+                const std::string val = ParseIdentifier();
+                if (val == "1" || val == "true") {
+                    sh.alpha_cutout = true;
+                    sh.double_sided = true;
+                }
+            } else if (attrName == "inputs:doubleSided") {
+                const std::string val = ParseIdentifier();
+                sh.double_sided = (val == "1" || val == "true");
+            } else if (attrName == "inputs:nightEmissive") {
+                const std::string val = ParseIdentifier();
+                sh.night_emissive = (val == "1" || val == "true");
             } else if (attrName == "inputs:absorptionDensity") {
                 double v = 0.0;
                 if (ParseDouble(v)) sh.absorption_density = static_cast<float>(v);
@@ -1295,6 +1319,9 @@ private:
         float emissive_intensity = 0.0f;
         float absorption_density = 0.0f;
         bool is_shallow_water = false;
+        bool double_sided = false;
+        bool alpha_cutout = false;
+        bool night_emissive = false;
     };
 
     std::string ResolveConnectedTextureFile(const std::string& shaderPrimPath) const {
@@ -1356,9 +1383,26 @@ private:
                 mat.emissive_intensity = shader->emissive_intensity;
                 mat.absorption_density = shader->absorption_density;
                 mat.is_shallow_water = shader->is_shallow_water;
+                mat.double_sided = shader->double_sided;
+                mat.alpha_cutout = shader->alpha_cutout;
+                mat.night_emissive = shader->night_emissive;
                 mat.albedo_texture_path = ResolveConnectedTextureFile(shader->albedo_connect_shader);
                 mat.normal_texture_path = ResolveConnectedTextureFile(shader->normal_connect_shader);
                 mat.roughness_texture_path = ResolveConnectedTextureFile(shader->roughness_connect_shader);
+            }
+
+            if (mat.name.find("Foliage_Pipal_Cards") != std::string::npos ||
+                mat.name.find("Foliage_Neem_Cards") != std::string::npos) {
+                mat.alpha_cutout = true;
+                mat.double_sided = true;
+                mat.opacity = 1.0f;
+            }
+            if (mat.name.find("Harappan_Lamp_Flame") != std::string::npos) {
+                mat.night_emissive = true;
+                if (mat.emissive_intensity <= 0.0f) {
+                    mat.emissive_color = { 1.0f, 0.58f, 0.16f };
+                    mat.emissive_intensity = 9.5f;
+                }
             }
 
             if (mat.name.find("GreatBath_Water") != std::string::npos ||

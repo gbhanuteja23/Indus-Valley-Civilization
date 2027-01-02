@@ -1235,107 +1235,22 @@ private:
         }
     }
 
-    static void ResolveCircleAABB2D(float& x, float& z, float radius, float x0, float x1, float z0, float z1) noexcept {
-        const float cx = std::clamp(x, x0, x1);
-        const float cz = std::clamp(z, z0, z1);
-        const float dx = x - cx;
-        const float dz = z - cz;
-        const float d2 = dx * dx + dz * dz;
-        if (d2 >= radius * radius) {
-            return;
-        }
-        if (d2 > 1e-8f) {
-            const float d = std::sqrt(d2);
-            const float push = radius - d;
-            x += (dx / d) * push;
-            z += (dz / d) * push;
-        } else {
-            const float dl = std::abs(x - x0);
-            const float dr = std::abs(x1 - x);
-            const float db = std::abs(z - z0);
-            const float dt = std::abs(z1 - z);
-            const float m = std::min(std::min(dl, dr), std::min(db, dt));
-            if (m == dl) x = x0 - radius;
-            else if (m == dr) x = x1 + radius;
-            else if (m == db) z = z0 - radius;
-            else z = z1 + radius;
-        }
-    }
-
-    static bool IsPointBlocked2D(float x, float z, float pad) noexcept {
-        static constexpr std::array<std::pair<float, float>, 4> kXBands = {{
-            { -11.5f,  39.5f }, {  52.5f, 115.5f }, { 128.5f, 191.5f }, { 204.5f, 246.5f }
-        }};
-        static constexpr std::array<float, 11> kEwAll = {
-            -192.0f, -154.0f, -116.0f, -78.0f, -40.0f, 0.0f, 40.0f, 78.0f, 116.0f, 154.0f, 192.0f
-        };
-        for (const auto& [x0, x1] : kXBands) {
-            if (x < x0 - pad || x > x1 + pad) continue;
-            for (size_t iz = 0; iz + 1 < kEwAll.size(); ++iz) {
-                const float p0 = (std::abs(kEwAll[iz]) < 1e-3f) ? 5.8f : 2.4f;
-                const float p1 = (std::abs(kEwAll[iz + 1]) < 1e-3f) ? 5.8f : 2.4f;
-                const float z0 = kEwAll[iz] + p0;
-                const float z1 = kEwAll[iz + 1] - p1;
-                if (z1 - z0 >= 10.0f && z >= z0 - pad && z <= z1 + pad) {
-                    return true;
-                }
-            }
+    bool IsPointBlocked2D(float x, float z, float pad) const noexcept {
+        if (m_IvcEnv) {
+            return m_IvcEnv->is_point_blocked_2d(x, z, pad);
         }
         return false;
     }
 
     void ResolvePlayerAvatarCollisions2D(float& x, float& z) const {
-        constexpr float kRadius = 0.44f;
-        x = std::clamp(x, -180.0f, 265.0f);
-        z = std::clamp(z, -205.0f, 205.0f);
-
-        // 1. Lower Town residential & workshop block colliders
-        static constexpr std::array<std::pair<float, float>, 4> kXBands = {{
-            { -11.5f,  39.5f }, {  52.5f, 115.5f }, { 128.5f, 191.5f }, { 204.5f, 246.5f }
-        }};
-        static constexpr std::array<float, 11> kEwAll = {
-            -192.0f, -154.0f, -116.0f, -78.0f, -40.0f, 0.0f, 40.0f, 78.0f, 116.0f, 154.0f, 192.0f
-        };
-        for (const auto& [x0, x1] : kXBands) {
-            if (x < x0 - 2.0f || x > x1 + 2.0f) continue;
-            for (size_t iz = 0; iz + 1 < kEwAll.size(); ++iz) {
-                const float p0 = (std::abs(kEwAll[iz]) < 1e-3f) ? 5.8f : 2.4f;
-                const float p1 = (std::abs(kEwAll[iz + 1]) < 1e-3f) ? 5.8f : 2.4f;
-                const float z0 = kEwAll[iz] + p0;
-                const float z1 = kEwAll[iz + 1] - p1;
-                if (z1 - z0 >= 10.0f) {
-                    ResolveCircleAABB2D(x, z, kRadius, x0, x1, z0, z1);
-                }
-            }
-        }
-
-        // 2. Western Citadel battered revetment walls (Eastern Ceremonial Ramp opening Z in [-4.4..+4.4] stays open!)
-        if (x > -68.5f && x < -63.0f && std::abs(z) > 4.4f) {
-            ResolveCircleAABB2D(x, z, kRadius, -68.0f, -64.0f, -138.0f, -4.4f);
-            ResolveCircleAABB2D(x, z, kRadius, -68.0f, -64.0f, +4.4f, +138.0f);
-        }
-        // Keep player inside Citadel mound rim once above ramp top
-        if (x < -66.8f) {
-            x = std::max(x, -181.0f);
-            z = std::clamp(z, -133.0f, 133.0f);
-            // Great Bath sunken water tank rim (keep player on sandstone promenade & outer colonnade)
-            ResolveCircleAABB2D(x, z, kRadius, -121.6f, -114.4f, -52.1f, -39.9f);
-        }
-
-        // 3. Roadside Harappan tree trunks along Western Boulevard & Third Street
-        for (float tz = -172.0f; tz <= 172.0f; tz += 22.0f) {
-            if (std::abs(tz) < 10.5f) continue;
-            for (float tx : { -23.8f, 203.8f }) {
-                const float dx = x - tx;
-                const float dz = z - tz;
-                const float minD = kRadius + 0.45f;
-                const float d2 = dx * dx + dz * dz;
-                if (d2 < minD * minD && d2 > 1e-6f) {
-                    const float d = std::sqrt(d2);
-                    x += (dx / d) * (minD - d);
-                    z += (dz / d) * (minD - d);
-                }
-            }
+        constexpr float kRadius = 0.45f;
+        if (m_IvcEnv) {
+            // Exact shared collision against ALL 33 Lower-Town blocks, 14 Citadel houses, Granary, Assembly Hall,
+            // Great Bath water tank & outer verandah walls (portals open), Citadel revetment walls, lamp plinths & trees!
+            m_IvcEnv->resolve_pedestrian_collisions_2d(x, z, kRadius);
+        } else {
+            x = std::clamp(x, -180.0f, 265.0f);
+            z = std::clamp(z, -205.0f, 205.0f);
         }
 
         // 4. Soft push-out against active Jolt bullock carts & yoked Zebu pairs

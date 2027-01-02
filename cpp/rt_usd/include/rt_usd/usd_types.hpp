@@ -53,6 +53,8 @@ struct UsdMaterial {
     float absorption_density = 0.0f;
     bool is_shallow_water = false;
     bool double_sided = false;
+    bool alpha_cutout = false;
+    bool night_emissive = false;
 
     // Connected UsdUVTexture relative or absolute asset paths
     std::string albedo_texture_path;

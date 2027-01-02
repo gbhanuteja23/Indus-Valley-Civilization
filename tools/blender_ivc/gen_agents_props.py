@@ -19,7 +19,7 @@ import numpy as np
 
 
 def _build_bullock_cart_chassis(mats: dict, export_usda, win_root: str) -> dict:
-    """Chassis centered at axle midpoint (0, 0, 0) so left/right wheels attach at (+/-0.78, 0, 0)."""
+    """Chassis centered at axle midpoint (0, 0, 0) with seated Harappan driver, goad & taut reins to the Zebu yoke."""
     from gen_great_bath import MeshAcc
 
     export_usda.clear_scene_meshes_and_unused()
@@ -38,6 +38,9 @@ def _build_bullock_cart_chassis(mats: dict, export_usda, win_root: str) -> dict:
     for iy in range(-4, 5):
         timber.add_box(0.0, iy * 0.26, 0.21, 1.18, 0.14, 0.05)
 
+    # Elevated front driver seat plank across the forward frame (Y = +0.86 m)
+    timber.add_box(0.0, +0.86, 0.44, 1.12, 0.30, 0.06)
+
     # Central draft pole projecting forward (+Y) to Zebu yoke
     timber.add_box(0.0, +1.55, 0.15, 0.11, 2.50, 0.10)
     # Vertical side stake posts & upper rail bars (attested on Harappan terracotta/bronze cart models!)
@@ -47,18 +50,156 @@ def _build_bullock_cart_chassis(mats: dict, export_usda, win_root: str) -> dict:
         timber.add_box(sx, +0.02, 0.76, 0.06, 2.08, 0.06)
         timber.add_box(sx, +0.02, 0.48, 0.05, 2.08, 0.05)
 
-    # Cargo payload: stacked grain sacks & Harappan terracotta trade jars
-    sacks.add_box(-0.20, -0.35, 0.36, 0.52, 0.74, 0.26, batter_top=0.88)
-    sacks.add_box(+0.22, -0.32, 0.36, 0.48, 0.70, 0.26, batter_top=0.88)
-    sacks.add_box(0.0, -0.34, 0.58, 0.56, 0.64, 0.22, batter_top=0.86)
-    pottery.add_hollow_cylinder(-0.22, +0.55, 0.24, 0.74, r_inner=0.11, r_outer=0.20, segs=12)
-    pottery.add_hollow_cylinder(+0.24, +0.52, 0.24, 0.68, r_inner=0.10, r_outer=0.18, segs=12)
+    # Cargo payload shifted cleanly behind the seated driver bench
+    sacks.add_box(-0.20, -0.44, 0.36, 0.52, 0.74, 0.26, batter_top=0.88)
+    sacks.add_box(+0.22, -0.40, 0.36, 0.48, 0.70, 0.26, batter_top=0.88)
+    sacks.add_box(0.0, -0.42, 0.58, 0.56, 0.64, 0.22, batter_top=0.86)
+    pottery.add_hollow_cylinder(-0.24, +0.28, 0.24, 0.74, r_inner=0.11, r_outer=0.20, segs=12)
+    pottery.add_hollow_cylinder(+0.24, +0.26, 0.24, 0.68, r_inner=0.10, r_outer=0.18, segs=12)
 
-    objs = [o for o in [timber.finish(col), sacks.finish(col), pottery.finish(col)] if o]
+    # --- Seated Harappan Bullock-Cart Driver (facing +Y toward Zebu yoke, gripping reins & wooden goad!) ---
+    bm_skin = bmesh.new()
+    bm_dhoti = bmesh.new()
+    bm_shawl = bmesh.new()
+    bm_hair = bmesh.new()
+    bm_reins = bmesh.new()
+
+    # Seated hips & draped ivory cotton dhoti on front bench (Y = +0.86, Z = 0.47 .. 0.88)
+    _add_lofted_tube(
+        bm_dhoti,
+        [
+            ((0.0, +0.86, 0.47), (0.195, 0.165)),
+            ((0.0, +0.88, 0.64), (0.185, 0.155)),
+            ((0.0, +0.85, 0.82), (0.168, 0.130)),
+        ],
+        segs=10,
+    )
+    # Bent seated thighs (extending forward +Y) and calves/feet resting on front footboard
+    for sx in (-0.11, +0.11):
+        _add_lofted_curve_3d(
+            bm_dhoti,
+            [
+                ((sx * 0.9, +0.88, 0.54), (0.088, 0.082)),
+                ((sx,       +1.16, 0.52), (0.072, 0.072)),
+            ],
+            segs=8,
+        )
+        _add_lofted_curve_3d(
+            bm_skin,
+            [
+                ((sx,       +1.16, 0.50), (0.056, 0.058)),
+                ((sx * 1.05,+1.18, 0.26), (0.044, 0.048)),
+                ((sx * 1.05,+1.26, 0.23), (0.048, 0.042)),
+            ],
+            segs=7,
+        )
+    # Seated upper torso leaning slightly forward toward the bullocks
+    _add_lofted_tube(
+        bm_skin,
+        [
+            ((0.0, +0.85, 0.80), (0.160, 0.118)),
+            ((0.0, +0.88, 1.00), (0.178, 0.125)),
+            ((0.0, +0.91, 1.16), (0.200, 0.130)),
+            ((0.0, +0.92, 1.24), (0.075, 0.075)),
+        ],
+        segs=9,
+    )
+    # Terracotta-ochre draped Harappan driver shawl across left shoulder & chest
+    _add_lofted_tube(
+        bm_shawl,
+        [
+            ((-0.02, +0.86, 0.72), (0.184, 0.138)),
+            ((-0.03, +0.89, 0.96), (0.194, 0.140)),
+            ((-0.06, +0.91, 1.17), (0.168, 0.132)),
+        ],
+        segs=10,
+    )
+    # Forward-reaching arms holding the twin rope reins (left hand) and driving goad (right hand)
+    for sx, hand_y, hand_z in ((-0.20, +1.28, 0.92), (+0.20, +1.26, 0.96)):
+        _add_lofted_curve_3d(
+            bm_skin,
+            [
+                ((sx * 1.02, +0.91, 1.14), (0.056, 0.056)),
+                ((sx * 1.08, +1.08, 0.96), (0.046, 0.046)),
+                ((sx * 0.82, hand_y, hand_z), (0.038, 0.040)),
+            ],
+            segs=7,
+        )
+    # Head, neck & rolled Harappan driver turban/headcloth
+    _add_lofted_tube(
+        bm_skin,
+        [
+            ((0.0, +0.92, 1.22), (0.055, 0.055)),
+            ((0.0, +0.94, 1.32), (0.086, 0.095)),
+            ((0.0, +0.94, 1.42), (0.094, 0.104)),
+            ((0.0, +0.93, 1.50), (0.074, 0.084)),
+        ],
+        segs=9,
+    )
+    _add_lofted_tube(
+        bm_shawl,
+        [
+            ((0.0, +0.92, 1.42), (0.108, 0.116)),
+            ((0.0, +0.92, 1.49), (0.112, 0.120)),
+            ((0.0, +0.91, 1.55), (0.082, 0.090)),
+        ],
+        segs=9,
+    )
+    _add_lofted_tube(
+        bm_hair,
+        [
+            ((0.0, +1.00, 1.28), (0.045, 0.034)),
+            ((0.0, +1.01, 1.34), (0.062, 0.042)),
+        ],
+        segs=7,
+    )
+
+    # Twin braided hemp rope reins stretching from driver's hands forward to left & right Zebu yoke/horns (+Y = +2.45 m!)
+    for side_x, hand_x in ((-0.54, -0.15), (+0.54, +0.15)):
+        _add_lofted_curve_3d(
+            bm_reins,
+            [
+                ((hand_x,                  +1.27, 0.93), (0.012, 0.012)),
+                ((hand_x * 0.6 + side_x * 0.4, +1.76, 0.78), (0.011, 0.011)),
+                ((side_x * 0.85,           +2.28, 0.86), (0.011, 0.011)),
+                ((side_x,                  +2.72, 1.12), (0.011, 0.011)),
+            ],
+            segs=5,
+        )
+    # Slender wooden driving goad rod held in driver's right hand (+X)
+    _add_lofted_curve_3d(
+        bm_reins,
+        [
+            ((+0.16, +1.10, 0.86), (0.014, 0.014)),
+            ((+0.19, +1.52, 1.06), (0.012, 0.012)),
+            ((+0.24, +1.98, 1.26), (0.009, 0.009)),
+        ],
+        segs=5,
+    )
+
+    driver_objs = []
+    for suffix, bm_part, mat_part in [
+        ("CartDriver_Skin", bm_skin, mats["Terracotta_Pottery"]),
+        ("CartDriver_Dhoti", bm_dhoti, mats["Gypsum_Mortar"]),
+        ("CartDriver_Shawl", bm_shawl, mats["Harappan_Ochre_Cloth"]),
+        ("CartDriver_Hair", bm_hair, mats["Bitumen_Seal"]),
+        ("CartDriver_ReinsGoad", bm_reins, mats["Teak_Timber"]),
+    ]:
+        bmesh.ops.recalc_face_normals(bm_part, faces=bm_part.faces)
+        me_p = bpy.data.meshes.new(suffix)
+        bm_part.to_mesh(me_p)
+        bm_part.free()
+        me_p.materials.append(mat_part)
+        o_p = bpy.data.objects.new(suffix, me_p)
+        col.objects.link(o_p)
+        driver_objs.append(o_p)
+
+    _apply_smooth_catmull_clark(driver_objs, levels=0)
+    objs = [o for o in [timber.finish(col), sacks.finish(col), pottery.finish(col), *driver_objs] if o]
     return export_usda.export_kit_usda(
         objs,
         os.path.join(win_root, "assets", "ivc", "kits_usda", "bullock_cart_chassis.usda"),
-        max_tris_budget=1600,
+        max_tris_budget=3400,
         add_static_collider=False,
     )
 

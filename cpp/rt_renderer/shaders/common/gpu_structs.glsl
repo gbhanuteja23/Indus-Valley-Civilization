@@ -12,6 +12,7 @@ const uint RT_MAT_FLAG_HAS_NORMAL_TEX  = 1u << 3;
 const uint RT_MAT_FLAG_HAS_MR_TEX      = 1u << 4;
 const uint RT_MAT_FLAG_HAS_EMISSIVE    = 1u << 5;
 const uint RT_MAT_FLAG_SHALLOW_WATER   = 1u << 6;
+const uint RT_MAT_FLAG_NIGHT_EMISSIVE  = 1u << 7;
 
 const uint RT_PT_FLAG_ENABLE_RR         = 1u << 0;
 const uint RT_PT_FLAG_ENABLE_NEE        = 1u << 1;

@@ -144,9 +144,11 @@ def main() -> None:
         ("Proto_DrainSoakPit", "../assets/ivc/kits_usda/drain_soak_pit.usda"),           # 6
         ("Proto_CitadelWall", "../assets/ivc/kits_usda/citadel_wall_battered.usda"),     # 7
         ("Proto_CitadelBastion", "../assets/ivc/kits_usda/citadel_bastion_tower.usda"),  # 8
-        ("Proto_TreePipal", "../assets/ivc/kits_usda/tree_pipal_harappan.usda"),         # 9  (Sacred Pipal tree)
-        ("Proto_TreeNeem", "../assets/ivc/kits_usda/tree_neem_harappan.usda"),           # 10 (Neem / Acacia tree)
-        ("Proto_TreeLeafCluster", "../assets/ivc/kits_usda/tree_leaf_cluster_harappan.usda"), # 11 (Instanced foliage lobe)
+        ("Proto_TreePipal", "../assets/ivc/kits_usda/tree_pipal_harappan.usda"),         # 9  (Sacred Pipal tree w/ alpha leaf cards)
+        ("Proto_TreeNeem", "../assets/ivc/kits_usda/tree_neem_harappan.usda"),           # 10 (Neem tree w/ alpha frond cards)
+        ("Proto_TreeLeafCluster", "../assets/ivc/kits_usda/tree_leaf_cluster_harappan.usda"), # 11 (Alpha-cutout leaf cluster)
+        ("Proto_LampHanging", "../assets/ivc/kits_usda/lamp_hanging_harappan.usda"),     # 12 (Hanging terracotta oil lamp)
+        ("Proto_LampPedestal", "../assets/ivc/kits_usda/lamp_pedestal_harappan.usda"),   # 13 (Pedestal 4-spout oil lamp)
     ]
 
     house_instances: list[tuple[int, tuple[float, float, float], tuple[float, float, float, float], tuple[float, float, float]]] = []
@@ -389,6 +391,32 @@ def main() -> None:
     for idx_h, (h_proto, h_pos, _, _) in enumerate(house_instances):
         if h_proto in (1, 2) and (idx_h % 4 == 0):
             _add_instanced_tree(False, h_pos[0] + 0.4, h_pos[1], h_pos[2] - 0.3, (idx_h * 57.0) % 360.0, 0.76)
+
+    # --- 3.6. 12 Physical Mature Harappan Hanging & Pedestal Terracotta Oil Lamps (exact 1:1 night light sources!) ---
+    # 6 Hanging terracotta oil lamps suspended directly from the Great Bath teak architrave beams (beam Y = 11.68 m, flame Y = 9.80 m!)
+    hanging_lamps = [
+        (-124.3, 9.80, -53.4,  15.0),
+        (-111.7, 9.80, -53.4, 105.0),
+        (-124.3, 9.80, -46.0,  45.0),
+        (-111.7, 9.80, -46.0, 135.0),
+        (-124.3, 9.80, -38.6,  75.0),
+        (-111.7, 9.80, -38.6, 165.0),
+    ]
+    for lx, ly, lz, lyaw in hanging_lamps:
+        infra_instances.append((12, (lx, ly, lz), quat_y_wxyz(lyaw), (1.0, 1.0, 1.0)))
+
+    # 6 Baked-brick pedestal 4-spout terracotta lamps at Citadel East Gate bastions, Ramp foot & First Street bazaar!
+    # (Pedestal flame height is base_Y + 1.68 m -> exact match to kLampPositions[6..11] in pbr_preview.frag & pathtrace.comp!)
+    pedestal_lamps = [
+        (-64.8, 8.04, -9.8,   0.0),                        # Citadel East Gate North bastion top
+        (-64.8, 8.04, +9.8,  90.0),                        # Citadel East Gate South bastion top
+        (-22.2, drain_grade_y(-22.2, -4.8), -4.8,  45.0),  # Citadel Ramp Foot North plaza
+        (-22.2, drain_grade_y(-22.2, +4.8), +4.8, 135.0),  # Citadel Ramp Foot South plaza
+        ( 41.6, drain_grade_y( 41.6, -4.8), -4.8,  30.0),  # First Street x Central Ave NW bazaar
+        ( 50.4, drain_grade_y( 50.4, +4.8), +4.8, 120.0),  # First Street x Central Ave SE bazaar
+    ]
+    for lx, ly, lz, lyaw in pedestal_lamps:
+        infra_instances.append((13, (lx, ly, lz), quat_y_wxyz(lyaw), (1.0, 1.0, 1.0)))
 
     all_instances = house_instances + infra_instances + flora_instances
 

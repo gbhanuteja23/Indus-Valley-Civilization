@@ -25,6 +25,7 @@ def prepare_and_unwrap_meshes(
     objects: list[bpy.types.Object],
     uv_cube_size_m: float = 1.12,
     preserve_existing_uvs: bool = False,
+    preserve_uv_prefixes: tuple[str, ...] = ("TreePipal_Canopy", "TreeNeem_Canopy", "Harappan_LeafCluster"),
 ) -> int:
     """Apply transforms (scale=1.0), recalculate outward normals, ensure UVMap, and return total triangles."""
     if bpy.context.active_object and bpy.context.active_object.mode != "OBJECT":
@@ -44,17 +45,19 @@ def prepare_and_unwrap_meshes(
     total_tris = 0
     for obj in mesh_objs:
         me = obj.data
-        bm = bmesh.new()
-        bm.from_mesh(me)
-        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
-        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-        bm.to_mesh(me)
-        bm.free()
+        keep_uv = preserve_existing_uvs or any(obj.name.startswith(p) for p in preserve_uv_prefixes)
+        if not keep_uv:
+            bm = bmesh.new()
+            bm.from_mesh(me)
+            bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+            bm.to_mesh(me)
+            bm.free()
 
         if not me.uv_layers:
             me.uv_layers.new(name="st")
 
-        if not preserve_existing_uvs:
+        if not keep_uv:
             bpy.ops.object.select_all(action="DESELECT")
             obj.select_set(True)
             bpy.context.view_layer.objects.active = obj
@@ -207,6 +210,25 @@ def export_kit_usda(
         usda_txt = re.sub(
             r'(def Material "GreatBath_Water"[\s\S]*?uniform token info:id = "UsdPreviewSurface"[\s\S]*?)float inputs:opacity = [0-9.]+([\s\S]*?)float inputs:roughness = [0-9.]+',
             r'\1float inputs:opacity = 0.06\n                float inputs:absorptionDensity = 0.95\n                bool inputs:shallowWater = 1\2float inputs:roughness = 0.062',
+            usda_txt,
+            count=1,
+        )
+
+    # Ensure Alpha-Cutout Foliage UsdPreviewSurface materials carry explicit opacityThreshold & alphaCutout
+    for mat_name in ("Foliage_Pipal_Cards", "Foliage_Neem_Cards"):
+        if f'def Material "{mat_name}"' in usda_txt:
+            usda_txt = re.sub(
+                rf'(def Material "{mat_name}"[\s\S]*?uniform token info:id = "UsdPreviewSurface")',
+                r'\1\n                float inputs:opacityThreshold = 0.42\n                bool inputs:alphaCutout = 1\n                bool inputs:doubleSided = 1',
+                usda_txt,
+                count=1,
+            )
+
+    # Ensure Harappan_Lamp_Flame carries explicit dusk/night emissive color & nightEmissive flag
+    if 'def Material "Harappan_Lamp_Flame"' in usda_txt:
+        usda_txt = re.sub(
+            r'(def Material "Harappan_Lamp_Flame"[\s\S]*?uniform token info:id = "UsdPreviewSurface")',
+            r'\1\n                color3f inputs:emissiveColor = (1.0, 0.58, 0.16)\n                float inputs:emissiveIntensity = 9.5\n                bool inputs:nightEmissive = 1',
             usda_txt,
             count=1,
         )

@@ -151,6 +151,11 @@ float IvcMohenjoDaroEnv::sample_ground_elevation(float x, float z) const noexcep
 }
 
 void IvcMohenjoDaroEnv::build_static_city_colliders() {
+    building_aabbs_.clear();
+    auto add_building_box = [&](float cx, float cz, float hx, float hz, bool citadel_only = false) {
+        building_aabbs_.push_back(BuildingAABB2D{ cx - hx, cx + hx, cz - hz, cz + hz, citadel_only });
+    };
+
     // 1. Flat Lower Town roadbed collider (y top = 0.25 m so Jolt wheels roll on smooth rigid masonry/earth)
     BodyDesc ground{};
     ground.shape = PrimitiveType::Box;
@@ -202,6 +207,9 @@ void IvcMohenjoDaroEnv::build_static_city_colliders() {
             const float z0 = ew_all[iz] + pad0;
             const float z1 = ew_all[iz + 1] - pad1;
             if (z1 - z0 < 10.0f) continue;
+
+            // Register exact Lower Town urban block AABB (+0.45 m masonry margin) for all 220 NPCs & Playable Avatar!
+            building_aabbs_.push_back(BuildingAABB2D{ x0 - 0.45f, x1 + 0.45f, z0 - 0.45f, z1 + 0.45f, false });
 
             BodyDesc blk{};
             blk.shape = PrimitiveType::Box;
@@ -280,7 +288,131 @@ void IvcMohenjoDaroEnv::build_static_city_colliders() {
         }
     }
 
+    // Landmark shade trees & street pedestal oil-lamp plinths (exact 1:1 with build_city_usda.py!)
+    const std::array<std::array<float, 3>, 20> extra_cyl_obstacles = {{
+        { -103.5f, -62.5f, 0.52f }, { -132.5f, -57.5f, 0.48f }, { -104.0f, -29.5f, 0.50f },
+        { -138.0f, -16.0f, 0.55f }, {  -74.0f, -15.5f, 0.48f }, {  -74.0f,  15.5f, 0.48f },
+        {  -24.5f, -13.0f, 0.52f }, {  -24.5f,  13.0f, 0.52f }, {   40.6f, -74.5f, 0.46f },
+        {   51.4f,  74.5f, 0.48f }, {   40.6f,  -8.5f, 0.45f }, {   51.4f,   8.5f, 0.48f },
+        {  116.6f, -36.5f, 0.46f }, {  127.4f, 112.5f, 0.48f }, {  127.4f,  -8.5f, 0.46f },
+        {  192.6f, -74.5f, 0.46f },
+        {  -22.2f,  -4.8f, 0.48f }, {  -22.2f,   4.8f, 0.48f },
+        {   41.6f,  -4.8f, 0.48f }, {   50.4f,   4.8f, 0.48f },
+    }};
+    for (const auto& ob : extra_cyl_obstacles) {
+        tree_obstacles_.push_back(ob);
+    }
+
+    // 5. Western Citadel monumental & residential building colliders (zero NPC or Playable Avatar pass-through!)
+    add_building_box(-154.0f, -34.0f,  9.2f, 14.2f, true); // Citadel Granary Warehouse (rotated 90 deg)
+    add_building_box(-122.0f,  56.0f, 14.8f, 10.0f, true); // Citadel Pillared Assembly Hall
+    add_building_box(-101.5f, -46.0f,  0.52f, 0.52f, true); // Seal Inspection Plinth
+    // Great Bath sunken water tank rim (solid) + exact outer precinct brick walls (twin South entry portals OPEN!)
+    add_building_box(-118.0f, -46.0f,  3.75f,  6.25f, true); // Sunken water basin
+    add_building_box(-127.9f, -46.0f,  0.65f, 13.0f,  true); // West outer brick wall (local x = -9.9)
+    add_building_box(-106.1f, -46.0f,  0.65f, 13.0f,  true); // East outer brick wall (local x = +11.9)
+    add_building_box(-117.0f, -58.8f, 11.5f,   0.65f, true); // North outer brick wall (local y = +12.8)
+    add_building_box(-124.4f, -33.2f,  4.1f,   0.65f, true); // South wall West wing (local x = -6.4)
+    add_building_box(-118.0f, -33.2f,  0.95f,  0.65f, true); // South wall center pier between twin portals
+    add_building_box(-110.6f, -33.2f,  5.0f,   0.65f, true); // South wall East wing (local x = +7.4)
+    // All 14 Western Citadel civic/college courtyard houses (matching build_city_usda.py exact positions & rotations!)
+    const std::array<std::array<float, 4>, 14> citadel_house_boxes = {{
+        {  -92.0f, -48.0f, 8.0f, 7.1f },
+        {  -92.0f, -24.0f, 6.0f, 6.9f },
+        {  -92.0f,  24.0f, 7.1f, 8.0f },
+        {  -92.0f,  46.0f, 6.9f, 6.0f },
+        { -156.0f, -56.0f, 6.9f, 6.0f },
+        { -156.0f, -76.0f, 5.2f, 4.3f },
+        { -156.0f,  26.0f, 8.0f, 7.1f },
+        { -156.0f,  52.0f, 6.9f, 6.0f },
+        { -156.0f,  76.0f, 5.2f, 4.3f },
+        { -124.0f, -96.0f, 6.0f, 6.9f },
+        {  -98.0f, -96.0f, 7.1f, 8.0f },
+        { -124.0f,  96.0f, 6.0f, 6.9f },
+        {  -98.0f,  96.0f, 7.1f, 8.0f },
+        { -148.0f,  98.0f, 4.3f, 5.2f },
+    }};
+    for (const auto& hb : citadel_house_boxes) {
+        add_building_box(hb[0], hb[1], hb[2], hb[3], true);
+    }
+    // Western Citadel battered revetment walls & twin Eastern Gate bastion towers (Ramp opening Z in [-4.6..+4.6] OPEN!)
+    building_aabbs_.push_back(BuildingAABB2D{ -68.2f, -63.4f, -138.0f,  -4.6f, false });
+    building_aabbs_.push_back(BuildingAABB2D{ -68.2f, -63.4f,    4.6f, 138.0f, false });
+
     backend_->optimize_broad_phase();
+}
+
+void IvcMohenjoDaroEnv::resolve_pedestrian_collisions_2d(float& x, float& z, float radius) const noexcept {
+    auto push_circle_aabb = [](float& px, float& pz, float r, float x0, float x1, float z0, float z1) noexcept {
+        const float cx = std::clamp(px, x0, x1);
+        const float cz = std::clamp(pz, z0, z1);
+        const float dx = px - cx;
+        const float dz = pz - cz;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 >= r * r) {
+            return;
+        }
+        if (d2 > 1e-8f) {
+            const float d = std::sqrt(d2);
+            const float push = r - d;
+            px += (dx / d) * push;
+            pz += (dz / d) * push;
+        } else {
+            const float dl = std::abs(px - x0);
+            const float dr = std::abs(x1 - px);
+            const float db = std::abs(pz - z0);
+            const float dt = std::abs(z1 - pz);
+            const float m = std::min(std::min(dl, dr), std::min(db, dt));
+            if (m == dl) px = x0 - r;
+            else if (m == dr) px = x1 + r;
+            else if (m == db) pz = z0 - r;
+            else pz = z1 + r;
+        }
+    };
+
+    x = std::clamp(x, -181.5f, 266.0f);
+    z = std::clamp(z, -206.0f, 206.0f);
+
+    if (x < -66.5f) {
+        z = std::clamp(z, -133.2f, 133.2f);
+    }
+
+    for (int iter = 0; iter < 2; ++iter) {
+        for (const auto& b : building_aabbs_) {
+            if (b.citadel_only && x > -62.0f) {
+                continue;
+            }
+            if (x < b.x0 - radius || x > b.x1 + radius || z < b.z0 - radius || z > b.z1 + radius) {
+                continue;
+            }
+            push_circle_aabb(x, z, radius, b.x0, b.x1, b.z0, b.z1);
+        }
+
+        for (const auto& ob : tree_obstacles_) {
+            const float dx = x - ob[0];
+            const float dz = z - ob[1];
+            const float min_d = radius + ob[2] * 0.55f;
+            const float d2 = dx * dx + dz * dz;
+            if (d2 < min_d * min_d && d2 > 1e-6f) {
+                const float d = std::sqrt(d2);
+                const float push = min_d - d;
+                x += (dx / d) * push;
+                z += (dz / d) * push;
+            }
+        }
+    }
+}
+
+bool IvcMohenjoDaroEnv::is_point_blocked_2d(float x, float z, float pad) const noexcept {
+    for (const auto& b : building_aabbs_) {
+        if (b.citadel_only && x > -62.0f) {
+            continue;
+        }
+        if (x >= b.x0 - pad && x <= b.x1 + pad && z >= b.z0 - pad && z <= b.z1 + pad) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void IvcMohenjoDaroEnv::spawn_wheeled_bullock_carts(uint64_t seed) {
@@ -893,6 +1025,8 @@ void IvcMohenjoDaroEnv::step_citizens(float dt) {
                 }
             }
         }
+        // Solid building, Citadel wall, Great Bath rim, lamp pedestal & tree trunk colliders (0 NPC walk-through!)
+        resolve_pedestrian_collisions_2d(c.x, c.z, 0.44f);
         c.y = sample_ground_elevation(c.x, c.z);
     }
 }

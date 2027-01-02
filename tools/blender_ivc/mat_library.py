@@ -19,15 +19,23 @@ import bpy
 import numpy as np
 
 
-def _save_rgba_float_image(name: str, rgba: np.ndarray, out_path: str, is_data: bool) -> bpy.types.Image:
-    """Create or refresh a Blender Image datablock and write PNG to `out_path`."""
+def _save_rgba_float_image(
+    name: str,
+    rgba: np.ndarray,
+    out_path: str,
+    is_data: bool,
+    use_alpha: bool = False,
+) -> bpy.types.Image:
+    """Create or refresh a Blender Image datablock and write PNG (RGB or RGBA) to `out_path`."""
     h, w, _ = rgba.shape
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
     if name in bpy.data.images:
         bpy.data.images.remove(bpy.data.images[name])
 
-    img = bpy.data.images.new(name=name, width=w, height=h, alpha=False, float_buffer=False)
+    img = bpy.data.images.new(name=name, width=w, height=h, alpha=use_alpha, float_buffer=False)
+    if use_alpha:
+        img.alpha_mode = "STRAIGHT"
     # Blender image.pixels is bottom-to-top flat RGBA float32
     flat = np.clip(rgba, 0.0, 1.0).astype(np.float32).ravel()
     img.pixels.foreach_set(flat)
@@ -216,6 +224,9 @@ def _build_principled_material(
     metallic: float = 0.0,
     ior: float = 1.5,
     alpha: float = 1.0,
+    alpha_cutout: bool = False,
+    emission_color: tuple[float, float, float, float] | None = None,
+    emission_strength: float = 0.0,
 ) -> bpy.types.Material:
     mat = bpy.data.materials.get(name)
     if mat is None:
@@ -236,6 +247,10 @@ def _build_principled_material(
         bsdf.inputs["IOR"].default_value = ior
     if "Alpha" in bsdf.inputs:
         bsdf.inputs["Alpha"].default_value = alpha
+    if emission_color is not None and "Emission Color" in bsdf.inputs:
+        bsdf.inputs["Emission Color"].default_value = emission_color
+    if emission_strength > 0.0 and "Emission Strength" in bsdf.inputs:
+        bsdf.inputs["Emission Strength"].default_value = emission_strength
     nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
 
     if maps is not None:
@@ -244,6 +259,8 @@ def _build_principled_material(
         tex_alb.location = (-360, 220)
         tex_alb.image = maps["albedo"]
         nt.links.new(tex_alb.outputs["Color"], bsdf.inputs["Base Color"])
+        if alpha_cutout and "Alpha" in bsdf.inputs:
+            nt.links.new(tex_alb.outputs["Alpha"], bsdf.inputs["Alpha"])
 
         tex_rgh = nt.nodes.new("ShaderNodeTexImage")
         tex_rgh.name = "Tex_Roughness"
@@ -366,6 +383,213 @@ def _generate_woven_cloth_maps(
     }
 
 
+def _generate_botanical_leaf_card_maps(
+    tex_dir_win: str,
+    species: str,
+    size: int = 1024,
+) -> dict[str, bpy.types.Image]:
+    """Generate genuine RGBA transparent botanical leaf-sprig cards (Pipal Ficus religiosa or Neem Azadirachta indica)."""
+    prefix = f"foliage_{species}_cards"
+    albedo_path = os.path.join(tex_dir_win, f"{prefix}_albedo.png")
+    normal_path = os.path.join(tex_dir_win, f"{prefix}_normal.png")
+    rough_path = os.path.join(tex_dir_win, f"{prefix}_roughness.png")
+
+    yy, xx = np.meshgrid(
+        np.linspace(0.0, 1.0, size, endpoint=False),
+        np.linspace(0.0, 1.0, size, endpoint=False),
+        indexing="ij",
+    )
+    rng = np.random.default_rng(1201 if species == "pipal" else 1202)
+    fine_noise = _tileable_fbm(size, seed=1211 if species == "pipal" else 1212, octaves=(6, 12, 24, 48))
+
+    # Background rgb pre-filled with deep leaf green so mipmap bleeding never creates white halos around alpha edges!
+    base_bg = np.array([0.16, 0.30, 0.10] if species == "pipal" else [0.22, 0.34, 0.13], dtype=np.float32)
+    rgb = np.broadcast_to(base_bg[None, None, :], (size, size, 3)).copy()
+    alpha = np.zeros((size, size), dtype=np.float32)
+    height = np.full((size, size), 0.35, dtype=np.float32)
+    rough = np.full((size, size), 0.62, dtype=np.float32)
+
+    def _draw_twig(p0: tuple[float, float], p1: tuple[float, float], r0: float, r1: float) -> None:
+        nonlocal rgb, alpha, height, rough
+        x0, y0 = p0
+        x1, y1 = p1
+        dx, dy = x1 - x0, y1 - y0
+        l2 = max(dx * dx + dy * dy, 1e-8)
+        t = np.clip(((xx - x0) * dx + (yy - y0) * dy) / l2, 0.0, 1.0)
+        px = x0 + dx * t
+        py = y0 + dy * t
+        dist = np.sqrt((xx - px) ** 2 + (yy - py) ** 2)
+        rad = r0 + (r1 - r0) * t
+        m = np.clip((rad - dist) / max(1.5 / size, 1e-4), 0.0, 1.0)
+        mask = m > 0.01
+        if np.any(mask):
+            bark_col = np.stack([
+                0.31 + 0.06 * (fine_noise - 0.5),
+                0.24 + 0.05 * (fine_noise - 0.5),
+                0.15 + 0.04 * (fine_noise - 0.5),
+            ], axis=-1)
+            w = m[..., None]
+            rgb = rgb * (1.0 - w) + bark_col * w
+            alpha = np.maximum(alpha, m)
+            height = np.maximum(height, 0.45 + 0.25 * m)
+            rough = rough * (1.0 - m) + 0.86 * m
+
+    def _draw_pipal_leaf(cx: float, cy: float, ang: float, length: float, width: float, tint: float) -> None:
+        nonlocal rgb, alpha, height, rough
+        ca, sa = np.cos(ang), np.sin(ang)
+        rx = (xx - cx) * ca + (yy - cy) * sa
+        ry = -(xx - cx) * sa + (yy - cy) * ca
+        # u along leaf length [0..1], v across width [-1..1]
+        u = rx / max(length, 1e-4)
+        v = ry / max(width, 1e-4)
+        # Signature heart-shaped Ficus religiosa silhouette with notched cordate base & elongated drip-tip!
+        in_u = (u >= -0.06) & (u <= 1.05)
+        u_c = np.clip(u, 0.0, 1.0)
+        half_w = (
+            1.10 * np.sin(np.pi * np.power(u_c, 0.65)) * np.power(1.0 - u_c, 0.42)
+            + 0.14 * np.exp(-((u_c - 0.90) / 0.10) ** 2) * (1.0 - u_c)
+        )
+        # Cordate notch at base (u < 0.08)
+        base_notch = np.where(u < 0.07, 0.18 * (1.0 - np.clip(u / 0.07, 0.0, 1.0)), 0.0)
+        dist_edge = half_w - np.abs(v)
+        leaf_sdf = np.where(in_u & (np.abs(v) >= base_notch * 0.5), dist_edge, -1.0)
+        m = np.clip(leaf_sdf * 18.0, 0.0, 1.0).astype(np.float32)
+        if np.max(m) < 0.05:
+            return
+
+        # Midrib & pinnate lateral leaf veins
+        midrib = np.exp(-((v / 0.055) ** 2)) * np.clip(1.0 - u_c * 0.7, 0.0, 1.0)
+        vein_coord = (u_c * 9.5 - np.abs(v) * 4.2)
+        lat_vein = np.exp(-((np.sin(vein_coord * np.pi) / 0.18) ** 2)) * 0.42 * np.clip(1.0 - np.abs(v), 0.0, 1.0)
+        veins = np.clip(midrib + lat_vein, 0.0, 1.0)
+
+        sun_grad = 0.78 + 0.34 * u_c + 0.14 * tint + 0.10 * (fine_noise - 0.5)
+        leaf_r = np.clip((0.18 + 0.12 * tint) * sun_grad + 0.16 * veins, 0.04, 0.78)
+        leaf_g = np.clip((0.39 + 0.11 * tint) * sun_grad + 0.18 * veins, 0.10, 0.86)
+        leaf_b = np.clip((0.11 + 0.05 * tint) * sun_grad + 0.05 * veins, 0.02, 0.42)
+        leaf_col = np.stack([leaf_r, leaf_g, leaf_b], axis=-1)
+
+        w = m[..., None]
+        rgb = rgb * (1.0 - w) + leaf_col * w
+        alpha = np.maximum(alpha, m)
+        leaf_h = 0.52 + 0.24 * np.clip(1.0 - np.abs(v), 0.0, 1.0) + 0.14 * veins
+        height = height * (1.0 - m) + leaf_h * m
+        leaf_rgh = np.clip(0.52 - 0.08 * veins + 0.12 * (fine_noise - 0.5), 0.34, 0.78)
+        rough = rough * (1.0 - m) + leaf_rgh * m
+
+    def _draw_neem_leaflet(cx: float, cy: float, ang: float, length: float, width: float, tint: float) -> None:
+        nonlocal rgb, alpha, height, rough
+        ca, sa = np.cos(ang), np.sin(ang)
+        rx = (xx - cx) * ca + (yy - cy) * sa
+        ry = -(xx - cx) * sa + (yy - cy) * ca
+        u = rx / max(length, 1e-4)
+        v = ry / max(width, 1e-4)
+        in_u = (u >= 0.0) & (u <= 1.0)
+        u_c = np.clip(u, 0.0, 1.0)
+        # Slender curved serrated Neem lance leaflet
+        curve_v = v - 0.16 * np.sin(u_c * np.pi)
+        serrate = 1.0 + 0.12 * np.sin(u_c * 24.0 * np.pi)
+        half_w = np.sin(np.pi * np.power(u_c, 0.72)) * serrate
+        sdf = np.where(in_u, half_w - np.abs(curve_v), -1.0)
+        m = np.clip(sdf * 14.0, 0.0, 1.0).astype(np.float32)
+        if np.max(m) < 0.05:
+            return
+
+        midrib = np.exp(-((curve_v / 0.10) ** 2)) * 0.75
+        sun_grad = 0.80 + 0.30 * u_c + 0.16 * tint + 0.10 * (fine_noise - 0.5)
+        leaf_r = np.clip((0.23 + 0.10 * tint) * sun_grad + 0.11 * midrib, 0.05, 0.72)
+        leaf_g = np.clip((0.41 + 0.10 * tint) * sun_grad + 0.13 * midrib, 0.11, 0.80)
+        leaf_b = np.clip((0.14 + 0.05 * tint) * sun_grad + 0.04 * midrib, 0.03, 0.40)
+        leaf_col = np.stack([leaf_r, leaf_g, leaf_b], axis=-1)
+
+        w = m[..., None]
+        rgb = rgb * (1.0 - w) + leaf_col * w
+        alpha = np.maximum(alpha, m)
+        height = height * (1.0 - m) + (0.55 + 0.22 * midrib) * m
+        rough = rough * (1.0 - m) + np.clip(0.58 + 0.12 * (fine_noise - 0.5), 0.38, 0.82) * m
+
+    if species == "pipal":
+        # Central woody stem + 4 branching lateral twigs with 28 lush heart-shaped Pipal leaves
+        _draw_twig((0.50, 0.02), (0.50, 0.86), 0.014, 0.004)
+        sub_twigs = [
+            ((0.50, 0.20), (0.20, 0.44)),
+            ((0.50, 0.24), (0.80, 0.48)),
+            ((0.50, 0.46), (0.18, 0.74)),
+            ((0.50, 0.50), (0.82, 0.76)),
+            ((0.50, 0.68), (0.32, 0.90)),
+            ((0.50, 0.70), (0.68, 0.90)),
+        ]
+        for p0, p1 in sub_twigs:
+            _draw_twig(p0, p1, 0.008, 0.003)
+
+        # Populate rich overlapping heart-shaped Pipal leaves along every twig with airy sky gaps
+        leaf_specs = [
+            (0.50, 0.78,  1.57, 0.21, 0.095),
+            (0.38, 0.72,  2.15, 0.20, 0.090),
+            (0.62, 0.72,  0.99, 0.20, 0.090),
+            (0.26, 0.66,  2.42, 0.21, 0.092),
+            (0.74, 0.68,  0.70, 0.21, 0.092),
+            (0.18, 0.58,  2.65, 0.19, 0.085),
+            (0.82, 0.60,  0.48, 0.19, 0.085),
+            (0.32, 0.52,  2.10, 0.20, 0.092),
+            (0.68, 0.54,  1.05, 0.20, 0.092),
+            (0.50, 0.56,  1.45, 0.21, 0.096),
+            (0.22, 0.42,  2.55, 0.21, 0.092),
+            (0.78, 0.44,  0.58, 0.21, 0.092),
+            (0.36, 0.36,  2.28, 0.19, 0.088),
+            (0.64, 0.38,  0.86, 0.19, 0.088),
+            (0.50, 0.36,  1.72, 0.20, 0.092),
+            (0.26, 0.28,  2.78, 0.19, 0.086),
+            (0.74, 0.30,  0.34, 0.19, 0.086),
+            (0.42, 0.22,  2.35, 0.18, 0.082),
+            (0.58, 0.24,  0.78, 0.18, 0.082),
+            (0.32, 0.80,  1.88, 0.18, 0.082),
+            (0.68, 0.80,  1.26, 0.18, 0.082),
+            (0.16, 0.72,  2.25, 0.17, 0.078),
+            (0.84, 0.74,  0.88, 0.17, 0.078),
+            (0.48, 0.64,  1.95, 0.18, 0.085),
+            (0.53, 0.44,  1.20, 0.18, 0.085),
+            (0.28, 0.18,  3.00, 0.17, 0.078),
+            (0.72, 0.20,  0.14, 0.17, 0.078),
+        ]
+        for cx, cy, ang, length, width in leaf_specs:
+            tint = float(rng.uniform(-0.35, 0.45))
+            _draw_pipal_leaf(cx, cy, ang + float(rng.uniform(-0.14, 0.14)), length, width, tint)
+    else:
+        # Feathery pinnate Neem compound fronds (5 radiating rachises with paired lance leaflets)
+        _draw_twig((0.50, 0.02), (0.50, 0.88), 0.011, 0.003)
+        fronds = [
+            ((0.50, 0.18), (0.14, 0.46)),
+            ((0.50, 0.22), (0.86, 0.50)),
+            ((0.50, 0.42), (0.12, 0.78)),
+            ((0.50, 0.46), (0.88, 0.80)),
+            ((0.50, 0.52), (0.50, 0.94)),
+        ]
+        for p0, p1 in fronds:
+            _draw_twig(p0, p1, 0.006, 0.002)
+            dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+            f_ang = float(np.arctan2(dy, dx))
+            for k in range(1, 7):
+                frac = k / 7.0
+                bx = p0[0] + dx * frac
+                by = p0[1] + dy * frac
+                sz = 0.145 * (0.72 + 0.36 * np.sin(frac * np.pi))
+                for side in (-1.0, +1.0):
+                    tint = float(rng.uniform(-0.35, 0.45))
+                    _draw_neem_leaflet(bx, by, f_ang + side * 0.82, sz, sz * 0.24, tint)
+            _draw_neem_leaflet(p1[0], p1[1], f_ang, 0.125, 0.030, float(rng.uniform(-0.2, 0.35)))
+
+    albedo_rgba = np.concatenate([np.clip(rgb, 0.02, 0.96).astype(np.float32), np.clip(alpha, 0.0, 1.0)[..., None].astype(np.float32)], axis=-1)
+    normal_rgba = _height_to_normal_rgba(height, strength=2.4)
+    rough_rgba = np.stack([rough, rough, rough, np.ones_like(rough)], axis=-1).astype(np.float32)
+
+    return {
+        "albedo": _save_rgba_float_image(f"IVC_{prefix}_Albedo", albedo_rgba, albedo_path, is_data=False, use_alpha=True),
+        "normal": _save_rgba_float_image(f"IVC_{prefix}_Normal", normal_rgba, normal_path, is_data=True, use_alpha=False),
+        "roughness": _save_rgba_float_image(f"IVC_{prefix}_Rough", rough_rgba, rough_path, is_data=True, use_alpha=False),
+    }
+
+
 def ensure_harappan_material_library(tex_dir_win: str) -> dict[str, bpy.types.Material]:
     """Build or load all canonical Mature Harappan USDPreviewSurface materials."""
     os.makedirs(tex_dir_win, exist_ok=True)
@@ -412,14 +636,16 @@ def ensure_harappan_material_library(tex_dir_win: str) -> dict[str, bpy.types.Ma
     )
     bark_maps = _generate_surface_maps(
         tex_dir_win, "bark_harappan_tree",
-        base_rgb=(0.38, 0.31, 0.24), var_rgb=(0.15, 0.12, 0.09),
-        base_rough=0.89, bump_strength=2.8, seed=903, anisotropic_wood=True,
+        base_rgb=(0.36, 0.29, 0.22), var_rgb=(0.16, 0.13, 0.09),
+        base_rough=0.89, bump_strength=3.0, seed=903, anisotropic_wood=True,
     )
     foliage_maps = _generate_surface_maps(
         tex_dir_win, "foliage_harappan_canopy",
         base_rgb=(0.24, 0.44, 0.18), var_rgb=(0.14, 0.18, 0.09),
         base_rough=0.67, bump_strength=2.1, seed=904,
     )
+    pipal_card_maps = _generate_botanical_leaf_card_maps(tex_dir_win, "pipal", size=1024)
+    neem_card_maps = _generate_botanical_leaf_card_maps(tex_dir_win, "neem", size=1024)
 
     return {
         "KilnBrick_124": _build_principled_material("KilnBrick_124", brick_maps, roughness=0.85, ior=1.52),
@@ -434,6 +660,22 @@ def ensure_harappan_material_library(tex_dir_win: str) -> dict[str, bpy.types.Ma
         "Harappan_Ochre_Cloth": _build_principled_material("Harappan_Ochre_Cloth", ochre_maps, roughness=0.84, ior=1.46),
         "Bark_Harappan_Tree": _build_principled_material("Bark_Harappan_Tree", bark_maps, roughness=0.89, ior=1.49),
         "Foliage_Harappan_Canopy": _build_principled_material("Foliage_Harappan_Canopy", foliage_maps, roughness=0.67, ior=1.45),
+        "Foliage_Pipal_Cards": _build_principled_material(
+            "Foliage_Pipal_Cards", pipal_card_maps, roughness=0.54, ior=1.44, alpha_cutout=True
+        ),
+        "Foliage_Neem_Cards": _build_principled_material(
+            "Foliage_Neem_Cards", neem_card_maps, roughness=0.58, ior=1.44, alpha_cutout=True
+        ),
+        "Harappan_Lamp_Flame": _build_principled_material(
+            "Harappan_Lamp_Flame",
+            None,
+            base_color=(1.0, 0.72, 0.25, 1.0),
+            roughness=0.25,
+            metallic=0.0,
+            ior=1.35,
+            emission_color=(1.0, 0.56, 0.16, 1.0),
+            emission_strength=9.5,
+        ),
         "GreatBath_Water": _build_principled_material(
             "GreatBath_Water",
             None,

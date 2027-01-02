@@ -119,9 +119,21 @@ void main() {
     }
     vec3 V = (rayDist > 1e-5) ? (-camToPos / rayDist) : vec3(0.0, 1.0, 0.0);
 
+    bool isAlphaCutout = (vObjectFlags & RT_MAT_FLAG_ALPHA_CUTOUT) != 0u;
+    bool isNightEmissive = (vObjectFlags & RT_MAT_FLAG_NIGHT_EMISSIVE) != 0u;
+
+    // Extinguish & hide oil-lamp flames cleanly during bright daytime (when solar atmosphere is active)
+    if (isNightEmissive && u_Solar.waterParams.w > 0.5 && u_Solar.moonColor_lampFactor.w < 0.025) {
+        discard;
+    }
+
     vec3 albedo = u_AlbedoRoughness.rgb;
     if (u_PBRParams.w > 0.5) {
-        albedo *= texture(u_AlbedoTex, vTexUV).rgb;
+        vec4 texRGBA = texture(u_AlbedoTex, vTexUV);
+        if (isAlphaCutout && texRGBA.a < 0.42) {
+            discard;
+        }
+        albedo *= texRGBA.rgb;
     }
     float roughness = clamp(u_AlbedoRoughness.a, 0.04, 1.0);
     if (u_TexMapFlags.y > 0.5) {
@@ -156,31 +168,40 @@ void main() {
         vec3 Lsun = normalize(u_Solar.sunDir_intensity.xyz);
         vec3 sunRad = u_Solar.sunColor_elevation.rgb * u_Solar.sunDir_intensity.w;
         color += EvalDirectLight(N, V, Lsun, sunRad, albedo, roughness, metallic, F0);
+        if (isAlphaCutout) {
+            // Warm botanical subsurface backlit leaf translucency so sunlit Pipal/Neem canopies glow naturally
+            float backLit = max(dot(-N, Lsun), 0.0) * 0.34 + pow(max(dot(V, -Lsun), 0.0), 3.0) * 0.28;
+            color += albedo * vec3(1.12, 1.18, 0.72) * sunRad * (backLit * 0.24);
+        }
 
         vec3 Lbounce = normalize(vec3(-Lsun.x, 0.45, -Lsun.z));
         vec3 bounceRad = mix(u_GroundColor.rgb, u_SkyHorizonType.rgb, 0.55) * max(u_Solar.sunDir_intensity.w * 0.24, 0.34);
         color += EvalDirectLight(N, V, Lbounce, bounceRad, albedo, roughness, metallic, F0);
 
-        // Dusk & Night Harappan Terracotta Oil Lamps & Citadel Gate Braziers (~2200 K warm amber pools)
+        // 12 Dusk & Night Physical Harappan Hanging & Pedestal Terracotta Oil Lamps (~2200 K warm amber pools)
         float lampStrength = u_Solar.moonColor_lampFactor.w;
         if (lampStrength > 0.01) {
-            const vec3 kLampPositions[8] = vec3[8](
-                vec3(-123.5, 9.6, -54.2), // Great Bath NW colonnade lamp
-                vec3(-112.5, 9.6, -54.2), // Great Bath NE colonnade lamp
-                vec3(-123.5, 9.6, -37.8), // Great Bath SW colonnade lamp
-                vec3(-112.5, 9.6, -37.8), // Great Bath SE colonnade lamp
-                vec3( -64.8, 9.6,  -9.8), // Citadel East Gate North bastion brazier
-                vec3( -64.8, 9.6,  +9.8), // Citadel East Gate South bastion brazier
-                vec3( -22.2, 2.8,   0.0), // Citadel Ramp Foot plaza brazier
-                vec3(  46.0, 2.9,   0.0)  // First Street Crossroads Market lamp
+            const vec3 kLampPositions[12] = vec3[12](
+                vec3(-124.3, 9.80, -53.4), // 0: Great Bath NW hanging colonnade lamp
+                vec3(-111.7, 9.80, -53.4), // 1: Great Bath NE hanging colonnade lamp
+                vec3(-124.3, 9.80, -46.0), // 2: Great Bath W mid-verandah hanging lamp
+                vec3(-111.7, 9.80, -46.0), // 3: Great Bath E mid-verandah hanging lamp
+                vec3(-124.3, 9.80, -38.6), // 4: Great Bath SW hanging colonnade lamp
+                vec3(-111.7, 9.80, -38.6), // 5: Great Bath SE hanging colonnade lamp
+                vec3( -64.8, 9.72,  -9.8), // 6: Citadel East Gate North bastion pedestal lamp
+                vec3( -64.8, 9.72,  +9.8), // 7: Citadel East Gate South bastion pedestal lamp
+                vec3( -22.2, 2.02,  -4.8), // 8: Citadel Ramp Foot North plaza pedestal lamp
+                vec3( -22.2, 2.02,  +4.8), // 9: Citadel Ramp Foot South plaza pedestal lamp
+                vec3(  41.6, 2.05,  -4.8), // 10: First Street x Central Ave NW market pedestal lamp
+                vec3(  50.4, 2.05,  +4.8)  // 11: First Street x Central Ave SE market pedestal lamp
             );
             const vec3 kLampColor = vec3(1.00, 0.56, 0.20);
-            for (int li = 0; li < 8; ++li) {
+            for (int li = 0; li < 12; ++li) {
                 vec3 toLamp = kLampPositions[li] - vWorldPos;
                 float d2 = dot(toLamp, toLamp);
-                if (d2 < 900.0) { // 30 m cull radius
-                    vec3 Llamp = toLamp * inversesqrt(max(d2, 0.35));
-                    float atten = (26.0 * lampStrength) / (1.0 + 0.11 * d2 + 0.0025 * d2 * d2);
+                if (d2 < 784.0) { // 28 m cull radius
+                    vec3 Llamp = toLamp * inversesqrt(max(d2, 0.28));
+                    float atten = (24.0 * lampStrength) / (1.0 + 0.12 * d2 + 0.0028 * d2 * d2);
                     color += EvalDirectLight(N, V, Llamp, kLampColor * atten, albedo, roughness, metallic, F0);
                 }
             }
@@ -212,7 +233,8 @@ void main() {
         color = mix(color, color * 0.45 + albedo * (0.35 + 0.9 * rim), transmission * 0.75);
     }
 
-    color += u_EmissionStrength.rgb * u_EmissionStrength.a;
+    float emissiveScale = (isNightEmissive && u_Solar.waterParams.w > 0.5) ? u_Solar.moonColor_lampFactor.w : 1.0;
+    color += u_EmissionStrength.rgb * (u_EmissionStrength.a * emissiveScale);
 
     // Warm suspended Sindh alluvial dust-haze aerial perspective when solar atmosphere is active
     if (u_Solar.waterParams.w > 0.5 && u_Solar.hazeColor_density.w > 0.0) {

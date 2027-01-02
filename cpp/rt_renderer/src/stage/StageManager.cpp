@@ -597,6 +597,13 @@ bool StageManager::LoadStageFromUsda(Scene& scene, const std::filesystem::path& 
         if (um.double_sided) {
             m.flags |= MaterialFlags::DoubleSided;
         }
+        if (um.alpha_cutout) {
+            m.flags |= (MaterialFlags::AlphaCutout | MaterialFlags::DoubleSided);
+            m.transmission = 0.0f; // Cutout foliage uses alpha discard, never glass/water transmission
+        }
+        if (um.night_emissive) {
+            m.flags |= MaterialFlags::NightEmissive;
+        }
         if (um.is_shallow_water) {
             m.flags |= MaterialFlags::ShallowWater;
             if (m.transmission < 0.5f) {

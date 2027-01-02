@@ -16,6 +16,7 @@ inline constexpr uint32_t HasNormalTexture        = 1u << 3;
 inline constexpr uint32_t HasMetallicRoughnessTex = 1u << 4;
 inline constexpr uint32_t HasEmissiveTexture      = 1u << 5;
 inline constexpr uint32_t ShallowWater            = 1u << 6;
+inline constexpr uint32_t NightEmissive           = 1u << 7;
 } // namespace MaterialFlags
 
 struct Material {

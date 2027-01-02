@@ -54,6 +54,11 @@ public:
         player_avatar_active_ = active;
     }
 
+    // Shared 2D pedestrian collision solver against ALL Lower-Town blocks, Citadel buildings, Great Bath walls/tank,
+    // Citadel revetment walls/bastions (keeping Eastern Ramp traversable), lamp pedestals & roadside tree trunks!
+    void resolve_pedestrian_collisions_2d(float& x, float& z, float radius) const noexcept;
+    [[nodiscard]] bool is_point_blocked_2d(float x, float z, float pad) const noexcept;
+
     // Contiguous zero-copy float32 tensor buffers for nanobind PyTorch & Studio instanced sync:
     //   street_nodes_data : (kNumStreetNodes, 4) -> [x, z, citizen_density, cart_presence]
     //   cart_states_data  : (kNumCarts, 13)      -> [px, py, pz, qx, qy, qz, qw, vx, vy, vz, wx, wy, wz]
@@ -114,10 +119,19 @@ private:
     PhysicsRegimeConfig config_;
     std::unique_ptr<JoltPhysicsBackend> backend_;
 
+    struct BuildingAABB2D {
+        float x0 = 0.0f;
+        float x1 = 0.0f;
+        float z0 = 0.0f;
+        float z1 = 0.0f;
+        bool citadel_only = false;
+    };
+
     std::vector<CartAgent> carts_;
     std::vector<CitizenAgent> citizens_;
     std::vector<std::array<float, 3>> street_nodes_;
     std::vector<std::array<float, 3>> tree_obstacles_; // [x, z, radius] indigenous roadside tree/curb obstacles
+    std::vector<BuildingAABB2D> building_aabbs_;       // Solid architectural AABBs for NPC & Playable Avatar collision
     std::vector<std::vector<std::array<float, 3>>> cart_routes_;
 
     std::vector<float> street_node_tensor_;
