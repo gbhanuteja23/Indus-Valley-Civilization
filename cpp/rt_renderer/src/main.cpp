@@ -123,7 +123,7 @@ void PrintUsage() {
         << "  --scene <name>         cornell | pbr_showcase | ivc_live | worldmodel_live | hal_tejas_live | worldmodel_replay\n"
         << "  --stage <path.usda>    Load an OpenUSD (.usda) stage directly into Viewport\n"
         << "  --mode <mode>          pathtraced | raster | albedo | normal | heatmap\n"
-        << "  --preset <1|2|3|4>     Mohenjo-daro camera & render-mode preset (1=FreeFly, 2=StreetWalk, 3=GreatBath PT, 4=Pashupati PT)\n"
+        << "  --preset <1..5>        Mohenjo-daro preset (1=FreeFly, 2=StreetWalk, 3=GreatBath PT, 4=Pashupati PT, 5=Playable Avatar)\n"
         << "  --solar-hour <H>       Solar clock hour [0..24) at 27.32N latitude (e.g. 6.5, 11.5, 17.5)\n"
         << "  --onnx <path>          ONNX Policy / World Model path (ivc_live / worldmodel_live / hal_tejas_live)\n"
         << "  --pilot <path>         ONNX Neural Pilot path (for hal_tejas_live)\n"
@@ -187,9 +187,9 @@ CLIOptions ParseCLI(int argc, char** argv) {
                 }
                 opts.bridgePort = static_cast<uint16_t>(v);
             } else if (arg == "--preset") {
-                if (v < 1u || v > 4u) {
+                if (v < 1u || v > 5u) {
                     opts.parseError = true;
-                    opts.errorMsg = "--preset must be 1, 2, 3, or 4";
+                    opts.errorMsg = "--preset must be 1, 2, 3, 4, or 5";
                     return opts;
                 }
                 opts.presetArg = static_cast<uint32_t>(v);
@@ -531,7 +531,7 @@ protected:
 
         if (isIvcStage) {
             m_IvcHotkeysEnabled = true;
-            if (m_CLI.presetArg >= 1u && m_CLI.presetArg <= 4u) {
+            if (m_CLI.presetArg >= 1u && m_CLI.presetArg <= 5u) {
                 ApplyIvcPreset(static_cast<int>(m_CLI.presetArg), /*respectExplicitMode=*/m_CLI.modeExplicit);
             } else if (!m_CLI.modeExplicit) {
                 ApplyIvcPreset(1, /*respectExplicitMode=*/false);
@@ -675,15 +675,23 @@ protected:
             }
             m_PrevLandingHotkeyDown = lDown;
 
-            // Hotkeys 1..4 switch Mohenjo-daro Camera & Inspection Presets; P pauses/plays; N steps +1 frame
+            // Hotkeys 1..5 switch Mohenjo-daro Camera & Playable Avatar Presets; V toggles 1st/3rd person; P pauses/plays; N steps +1 frame
             if (m_IvcHotkeysEnabled && !typingText) {
-                const std::array<int, 4> presetKeys = { GLFW_KEY_1, GLFW_KEY_2, GLFW_KEY_3, GLFW_KEY_4 };
+                const std::array<int, 5> presetKeys = { GLFW_KEY_1, GLFW_KEY_2, GLFW_KEY_3, GLFW_KEY_4, GLFW_KEY_5 };
                 for (size_t k = 0; k < presetKeys.size(); ++k) {
                     const bool down = Input::IsKeyDown(presetKeys[k]);
                     if (down && !m_PrevIvcPresetKeyDown[k]) {
                         ApplyIvcPreset(static_cast<int>(k + 1), /*respectExplicitMode=*/false);
                     }
                     m_PrevIvcPresetKeyDown[k] = down;
+                }
+                if (m_PlayerAvatarActive) {
+                    const bool vDown = Input::IsKeyDown(GLFW_KEY_V);
+                    if (vDown && !m_PrevIvcViewToggleKeyDown) {
+                        m_PlayerFirstPerson = !m_PlayerFirstPerson;
+                        SyncPlayerAvatarTransformAndCamera(0.0f, /*allowInput=*/false);
+                    }
+                    m_PrevIvcViewToggleKeyDown = vDown;
                 }
                 if (m_IvcEnv) {
                     const bool pDown = Input::IsKeyDown(GLFW_KEY_P);
@@ -712,6 +720,9 @@ protected:
                 const float thrDelta = ((Input::IsKeyDown(GLFW_KEY_LEFT_SHIFT) ? 1.0f : 0.0f) -
                                         (Input::IsKeyDown(GLFW_KEY_LEFT_CONTROL) ? 1.0f : 0.0f)) * deltaTime * 0.8f;
                 m_WorldModel.SetManualFlightInputs(thrDelta, pitch, roll, yaw);
+            } else if (m_PlayerAvatarActive && !typingText) {
+                const bool viewportActive = m_ViewportPanel.IsHovered() || m_ViewportPanel.IsFocused() || Input::IsCursorCaptured();
+                SyncPlayerAvatarTransformAndCamera(deltaTime, viewportActive);
             } else if (!m_IvcCameraLocked &&
                        (!isTejasLive || m_WorldModel.GetFlightCameraMode() == FlightCameraMode::FreeFly) &&
                        (m_ViewportPanel.IsHovered() || m_ViewportPanel.IsFocused() || Input::IsCursorCaptured())) {
@@ -722,6 +733,9 @@ protected:
                     m_Scene.camera.SetPosition(pos);
                 }
             }
+        } else if (m_PlayerAvatarActive) {
+            // Headless --preset 5 verification keeps avatar grounded & camera framed
+            SyncPlayerAvatarTransformAndCamera(deltaTime, /*allowInput=*/false);
         }
 
         if (m_IvcEnv && !m_StageManager.GetBridgeStatus().activeStream) {
@@ -1021,6 +1035,11 @@ private:
             std::snprintf(buf, sizeof(buf), "/World/DynamicAgents/Citizen_%03d", i);
             m_IvcCitizenEntities[static_cast<size_t>(i)] = m_StageManager.FindSceneEntityIndexByPath(buf);
         }
+        for (int a = 0; a < 3; ++a) {
+            std::snprintf(buf, sizeof(buf), "/World/DynamicAgents/PlayerAvatar_%d", a);
+            m_PlayerAvatarEntities[static_cast<size_t>(a)] = m_StageManager.FindSceneEntityIndexByPath(buf);
+            SetEntitySubtreeVisible(m_PlayerAvatarEntities[static_cast<size_t>(a)], false);
+        }
 
         const std::filesystem::path policyPath = ResolveIvcPolicyOnnxPath();
         if (!policyPath.empty()) {
@@ -1198,9 +1217,284 @@ private:
         }
     }
 
+    void SetEntitySubtreeVisible(int32_t rootIdx, bool visible) {
+        if (rootIdx < 0 || static_cast<size_t>(rootIdx) >= m_Scene.entities.size()) {
+            return;
+        }
+        m_Scene.entities[static_cast<size_t>(rootIdx)].visible = visible;
+        for (size_t i = 0; i < m_Scene.entities.size(); ++i) {
+            int32_t p = m_Scene.entities[i].parentIndex;
+            int guard = 0;
+            while (p >= 0 && static_cast<size_t>(p) < m_Scene.entities.size() && guard++ < 8) {
+                if (p == rootIdx) {
+                    m_Scene.entities[i].visible = visible;
+                    break;
+                }
+                p = m_Scene.entities[static_cast<size_t>(p)].parentIndex;
+            }
+        }
+    }
+
+    static void ResolveCircleAABB2D(float& x, float& z, float radius, float x0, float x1, float z0, float z1) noexcept {
+        const float cx = std::clamp(x, x0, x1);
+        const float cz = std::clamp(z, z0, z1);
+        const float dx = x - cx;
+        const float dz = z - cz;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 >= radius * radius) {
+            return;
+        }
+        if (d2 > 1e-8f) {
+            const float d = std::sqrt(d2);
+            const float push = radius - d;
+            x += (dx / d) * push;
+            z += (dz / d) * push;
+        } else {
+            const float dl = std::abs(x - x0);
+            const float dr = std::abs(x1 - x);
+            const float db = std::abs(z - z0);
+            const float dt = std::abs(z1 - z);
+            const float m = std::min(std::min(dl, dr), std::min(db, dt));
+            if (m == dl) x = x0 - radius;
+            else if (m == dr) x = x1 + radius;
+            else if (m == db) z = z0 - radius;
+            else z = z1 + radius;
+        }
+    }
+
+    static bool IsPointBlocked2D(float x, float z, float pad) noexcept {
+        static constexpr std::array<std::pair<float, float>, 4> kXBands = {{
+            { -11.5f,  39.5f }, {  52.5f, 115.5f }, { 128.5f, 191.5f }, { 204.5f, 246.5f }
+        }};
+        static constexpr std::array<float, 11> kEwAll = {
+            -192.0f, -154.0f, -116.0f, -78.0f, -40.0f, 0.0f, 40.0f, 78.0f, 116.0f, 154.0f, 192.0f
+        };
+        for (const auto& [x0, x1] : kXBands) {
+            if (x < x0 - pad || x > x1 + pad) continue;
+            for (size_t iz = 0; iz + 1 < kEwAll.size(); ++iz) {
+                const float p0 = (std::abs(kEwAll[iz]) < 1e-3f) ? 5.8f : 2.4f;
+                const float p1 = (std::abs(kEwAll[iz + 1]) < 1e-3f) ? 5.8f : 2.4f;
+                const float z0 = kEwAll[iz] + p0;
+                const float z1 = kEwAll[iz + 1] - p1;
+                if (z1 - z0 >= 10.0f && z >= z0 - pad && z <= z1 + pad) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    void ResolvePlayerAvatarCollisions2D(float& x, float& z) const {
+        constexpr float kRadius = 0.44f;
+        x = std::clamp(x, -180.0f, 265.0f);
+        z = std::clamp(z, -205.0f, 205.0f);
+
+        // 1. Lower Town residential & workshop block colliders
+        static constexpr std::array<std::pair<float, float>, 4> kXBands = {{
+            { -11.5f,  39.5f }, {  52.5f, 115.5f }, { 128.5f, 191.5f }, { 204.5f, 246.5f }
+        }};
+        static constexpr std::array<float, 11> kEwAll = {
+            -192.0f, -154.0f, -116.0f, -78.0f, -40.0f, 0.0f, 40.0f, 78.0f, 116.0f, 154.0f, 192.0f
+        };
+        for (const auto& [x0, x1] : kXBands) {
+            if (x < x0 - 2.0f || x > x1 + 2.0f) continue;
+            for (size_t iz = 0; iz + 1 < kEwAll.size(); ++iz) {
+                const float p0 = (std::abs(kEwAll[iz]) < 1e-3f) ? 5.8f : 2.4f;
+                const float p1 = (std::abs(kEwAll[iz + 1]) < 1e-3f) ? 5.8f : 2.4f;
+                const float z0 = kEwAll[iz] + p0;
+                const float z1 = kEwAll[iz + 1] - p1;
+                if (z1 - z0 >= 10.0f) {
+                    ResolveCircleAABB2D(x, z, kRadius, x0, x1, z0, z1);
+                }
+            }
+        }
+
+        // 2. Western Citadel battered revetment walls (Eastern Ceremonial Ramp opening Z in [-4.4..+4.4] stays open!)
+        if (x > -68.5f && x < -63.0f && std::abs(z) > 4.4f) {
+            ResolveCircleAABB2D(x, z, kRadius, -68.0f, -64.0f, -138.0f, -4.4f);
+            ResolveCircleAABB2D(x, z, kRadius, -68.0f, -64.0f, +4.4f, +138.0f);
+        }
+        // Keep player inside Citadel mound rim once above ramp top
+        if (x < -66.8f) {
+            x = std::max(x, -181.0f);
+            z = std::clamp(z, -133.0f, 133.0f);
+            // Great Bath sunken water tank rim (keep player on sandstone promenade & outer colonnade)
+            ResolveCircleAABB2D(x, z, kRadius, -121.6f, -114.4f, -52.1f, -39.9f);
+        }
+
+        // 3. Roadside Harappan tree trunks along Western Boulevard & Third Street
+        for (float tz = -172.0f; tz <= 172.0f; tz += 22.0f) {
+            if (std::abs(tz) < 10.5f) continue;
+            for (float tx : { -23.8f, 203.8f }) {
+                const float dx = x - tx;
+                const float dz = z - tz;
+                const float minD = kRadius + 0.45f;
+                const float d2 = dx * dx + dz * dz;
+                if (d2 < minD * minD && d2 > 1e-6f) {
+                    const float d = std::sqrt(d2);
+                    x += (dx / d) * (minD - d);
+                    z += (dz / d) * (minD - d);
+                }
+            }
+        }
+
+        // 4. Soft push-out against active Jolt bullock carts & yoked Zebu pairs
+        if (m_IvcEnv) {
+            const float* carts = m_IvcEnv->cart_states_data();
+            const float* zebus = m_IvcEnv->zebu_poses_data();
+            for (int ci = 0; ci < rt::IvcMohenjoDaroEnv::kNumCarts; ++ci) {
+                const std::array<std::array<float, 3>, 2> cyls = {{
+                    { carts[static_cast<size_t>(ci) * 13u + 0u], carts[static_cast<size_t>(ci) * 13u + 2u], 1.40f },
+                    { zebus[static_cast<size_t>(ci) * 7u + 0u],  zebus[static_cast<size_t>(ci) * 7u + 2u],  1.30f }
+                }};
+                for (const auto& c : cyls) {
+                    const float dx = x - c[0];
+                    const float dz = z - c[1];
+                    const float minD = kRadius + c[2];
+                    const float d2 = dx * dx + dz * dz;
+                    if (d2 < minD * minD && d2 > 1e-6f) {
+                        const float d = std::sqrt(d2);
+                        x += (dx / d) * (minD - d);
+                        z += (dz / d) * (minD - d);
+                    }
+                }
+            }
+        }
+    }
+
+    void TeleportPlayerAvatar(float x, float z, float yawDeg) {
+        m_PlayerPos = glm::vec3(x, SampleMohenjoDaroGroundY(x, z), z);
+        m_PlayerCamYawRad = glm::radians(yawDeg);
+        m_PlayerFacingYawRad = m_PlayerCamYawRad;
+        m_PlayerCamPitchRad = m_PlayerFirstPerson ? -0.04f : 0.24f;
+        SyncPlayerAvatarTransformAndCamera(0.0f, /*allowInput=*/false);
+    }
+
+    void SyncPlayerAvatarTransformAndCamera(float deltaTime, bool allowInput) {
+        using namespace RealityTransformer;
+        const float dt = std::clamp(deltaTime, 0.0f, 0.08f);
+        bool moving = false;
+
+        if (allowInput) {
+            // Orbit look via Right Mouse Button drag or Q/E keys
+            const bool rmb = Input::IsMouseButtonDown(GLFW_MOUSE_BUTTON_RIGHT);
+            if (rmb) {
+                Input::SetCursorCaptured(true);
+                const glm::vec2 md = Input::GetMouseDelta();
+                m_PlayerCamYawRad -= md.x * 0.0045f;
+                m_PlayerCamPitchRad += md.y * 0.0038f;
+            } else if (Input::IsCursorCaptured()) {
+                Input::SetCursorCaptured(false);
+            }
+            if (Input::IsKeyDown(GLFW_KEY_Q)) m_PlayerCamYawRad += 1.65f * dt;
+            if (Input::IsKeyDown(GLFW_KEY_E)) m_PlayerCamYawRad -= 1.65f * dt;
+
+            const float minPitch = m_PlayerFirstPerson ? glm::radians(-75.0f) : glm::radians(-16.0f);
+            const float maxPitch = m_PlayerFirstPerson ? glm::radians(75.0f) : glm::radians(58.0f);
+            m_PlayerCamPitchRad = std::clamp(m_PlayerCamPitchRad, minPitch, maxPitch);
+
+            const glm::vec2 scroll = Input::GetScrollDelta();
+            if (std::abs(scroll.y) > 1e-4f && !m_PlayerFirstPerson) {
+                m_PlayerOrbitDist = std::clamp(m_PlayerOrbitDist - scroll.y * 0.45f, 2.2f, 7.5f);
+            }
+
+            // Camera-relative WASD + Left Shift jog locomotion
+            const float fwdIn = (Input::IsKeyDown(GLFW_KEY_W) ? 1.0f : 0.0f) - (Input::IsKeyDown(GLFW_KEY_S) ? 1.0f : 0.0f);
+            const float rightIn = (Input::IsKeyDown(GLFW_KEY_D) ? 1.0f : 0.0f) - (Input::IsKeyDown(GLFW_KEY_A) ? 1.0f : 0.0f);
+            const glm::vec2 camFwd(std::sin(m_PlayerCamYawRad), std::cos(m_PlayerCamYawRad));
+            const glm::vec2 camRight(-std::cos(m_PlayerCamYawRad), std::sin(m_PlayerCamYawRad));
+            glm::vec2 moveDir = camFwd * fwdIn + camRight * rightIn;
+            const float moveLen = glm::length(moveDir);
+            if (moveLen > 1e-3f) {
+                moveDir /= moveLen;
+                const bool sprinting = Input::IsKeyDown(GLFW_KEY_LEFT_SHIFT);
+                const float speed = sprinting ? 5.8f : 3.1f;
+                m_PlayerPos.x += moveDir.x * speed * dt;
+                m_PlayerPos.z += moveDir.y * speed * dt;
+                m_PlayerWalkPhase += dt * (sprinting ? 11.0f : 6.8f);
+                moving = true;
+
+                const float targetYaw = std::atan2(moveDir.x, moveDir.y);
+                float diff = targetYaw - m_PlayerFacingYawRad;
+                while (diff > 3.14159265f) diff -= 6.28318530f;
+                while (diff < -3.14159265f) diff += 6.28318530f;
+                m_PlayerFacingYawRad += diff * std::min(1.0f, dt * 11.0f);
+            }
+            if (m_PlayerFirstPerson) {
+                m_PlayerFacingYawRad = m_PlayerCamYawRad;
+            }
+        }
+
+        ResolvePlayerAvatarCollisions2D(m_PlayerPos.x, m_PlayerPos.z);
+        m_PlayerPos.y = SampleMohenjoDaroGroundY(m_PlayerPos.x, m_PlayerPos.z);
+
+        // Notify Jolt bullock-cart safety capsule & 220 citizens of live player position!
+        if (m_IvcEnv) {
+            m_IvcEnv->set_player_avatar_state(m_PlayerPos.x, m_PlayerPos.z, m_PlayerAvatarActive);
+        }
+
+        // Show only the selected draped archetype in 3rd-person; hide all 3 in 1st-person eye mode
+        const float bobY = moving ? (std::abs(std::sin(m_PlayerWalkPhase)) * 0.042f) : 0.0f;
+        const float swayRoll = moving ? (std::sin(m_PlayerWalkPhase) * 0.040f) : 0.0f;
+        const float halfYaw = (m_PlayerFacingYawRad + 3.14159265f) * 0.5f;
+        const glm::quat qAvatar = glm::quat(std::cos(halfYaw), 0.0f, std::sin(halfYaw), 0.0f) *
+                                  glm::quat(std::cos(swayRoll * 0.5f), 0.0f, 0.0f, std::sin(swayRoll * 0.5f));
+
+        for (int a = 0; a < 3; ++a) {
+            const int32_t entIdx = m_PlayerAvatarEntities[static_cast<size_t>(a)];
+            const bool show = m_PlayerAvatarActive && !m_PlayerFirstPerson && (a == m_PlayerArchetype);
+            SetEntitySubtreeVisible(entIdx, show);
+            if (entIdx >= 0 && static_cast<size_t>(entIdx) < m_Scene.entities.size()) {
+                auto& tr = m_Scene.entities[static_cast<size_t>(entIdx)].transform;
+                tr.SetPosition(glm::vec3(m_PlayerPos.x, m_PlayerPos.y + bobY, m_PlayerPos.z));
+                tr.SetRotation(qAvatar);
+            }
+        }
+
+        // Position 1st-Person eye camera or 3rd-Person spring-arm follow camera
+        const glm::vec3 camFwd(std::sin(m_PlayerCamYawRad), 0.0f, std::cos(m_PlayerCamYawRad));
+        const glm::vec3 camRight(-std::cos(m_PlayerCamYawRad), 0.0f, std::sin(m_PlayerCamYawRad));
+
+        if (m_PlayerFirstPerson) {
+            const glm::vec3 eye = m_PlayerPos + glm::vec3(0.0f, 1.62f + bobY * 0.55f, 0.0f);
+            const float cp = std::cos(m_PlayerCamPitchRad);
+            const glm::vec3 lookDir(camFwd.x * cp, -std::sin(m_PlayerCamPitchRad), camFwd.z * cp);
+            m_Scene.camera.LookAt(eye, eye + lookDir * 10.0f);
+        } else {
+            const glm::vec3 pivot = m_PlayerPos + glm::vec3(0.0f, 1.50f, 0.0f) + camRight * 0.34f;
+            const float cp = std::cos(m_PlayerCamPitchRad);
+            const float sp = std::sin(m_PlayerCamPitchRad);
+            const glm::vec3 armDir(-camFwd.x * cp, sp, -camFwd.z * cp);
+
+            // Spring-arm camera pullback check against Lower Town building blocks so walls never occlude avatar
+            float safeDist = m_PlayerOrbitDist;
+            for (int s = 1; s <= 10; ++s) {
+                const float testDist = m_PlayerOrbitDist * (static_cast<float>(s) / 10.0f);
+                const glm::vec3 probe = pivot + armDir * testDist;
+                if (IsPointBlocked2D(probe.x, probe.z, 0.35f)) {
+                    safeDist = std::max(1.15f, testDist - 0.35f);
+                    break;
+                }
+            }
+            glm::vec3 eye = pivot + armDir * safeDist;
+            eye.y = std::max(eye.y, SampleMohenjoDaroGroundY(eye.x, eye.z) + 0.55f);
+            const glm::vec3 lookTarget = m_PlayerPos + glm::vec3(0.0f, 1.38f, 0.0f) + camFwd * 1.4f;
+            m_Scene.camera.LookAt(eye, lookTarget);
+        }
+    }
+
     void ApplyIvcPreset(int presetId, bool respectExplicitMode) {
         using RealityTransformer::RenderMode;
         m_ActiveIvcPreset = presetId;
+        m_PlayerAvatarActive = (presetId == 5);
+        if (!m_PlayerAvatarActive) {
+            if (m_IvcEnv) {
+                m_IvcEnv->set_player_avatar_state(0.0f, 0.0f, false);
+            }
+            for (int a = 0; a < 3; ++a) {
+                SetEntitySubtreeVisible(m_PlayerAvatarEntities[static_cast<size_t>(a)], false);
+            }
+        }
 
         if (presetId == 1) {
             if (!respectExplicitMode) {
@@ -1271,6 +1565,21 @@ private:
             if (m_ViewportRenderer) {
                 m_ViewportRenderer->ResetAccumulation();
             }
+        } else if (presetId == 5) {
+            if (!respectExplicitMode) {
+                m_RenderMode = RenderMode::RasterPBR;
+            }
+            m_IvcCameraLocked = false;
+            m_IvcStreetWalkMode = false;
+            m_IvcPaused = false;
+            m_Scene.camera.SetNearFar(0.05f, 2000.0f);
+            m_Scene.camera.SetFovDegrees(54.0f);
+            if (!m_PlayerHasSpawnedOnce) {
+                m_PlayerHasSpawnedOnce = true;
+                TeleportPlayerAvatar(44.2f, -26.0f, 180.0f);
+            } else {
+                SyncPlayerAvatarTransformAndCamera(0.0f, /*allowInput=*/false);
+            }
         }
     }
 
@@ -1283,14 +1592,15 @@ private:
         ImGui::TextColored(ImVec4(0.92f, 0.76f, 0.42f, 1.0f), "Mature Harappan Phase (c. 2500 BCE)");
         ImGui::Separator();
 
-        ImGui::TextUnformatted("Camera & Photomode Hotkeys [1-4]:");
-        const std::array<const char*, 4> labels = {
+        ImGui::TextUnformatted("Camera & Playable Mode Hotkeys [1-5]:");
+        const std::array<const char*, 5> labels = {
             "[1] Citadel & Lower Town Free-Fly (PBR)",
             "[2] First Street Citizen Walk (PBR)",
             "[3] Great Bath Path-Traced Photomode",
-            "[4] Pashupati Steatite Seal Inspector (PT)"
+            "[4] Pashupati Steatite Seal Inspector (PT)",
+            "[5] Playable Harappan Avatar (1st/3rd)"
         };
-        for (int p = 1; p <= 4; ++p) {
+        for (int p = 1; p <= 5; ++p) {
             const bool active = (m_ActiveIvcPreset == p);
             if (active) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.68f, 0.42f, 0.18f, 1.0f));
@@ -1301,6 +1611,32 @@ private:
             if (active) {
                 ImGui::PopStyleColor();
             }
+        }
+
+        if (m_PlayerAvatarActive) {
+            ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.38f, 0.90f, 0.68f, 1.0f), "Playable Harappan Avatar Controls:");
+            const char* archNames[] = { "Priest-King Elder", "Harappan Merchant", "Indus Artisan" };
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo("##AvatarArchetype", &m_PlayerArchetype, archNames, 3)) {
+                SyncPlayerAvatarTransformAndCamera(0.0f, /*allowInput=*/false);
+            }
+            if (ImGui::Button(m_PlayerFirstPerson ? "View: 1st-Person Eye (Press V)" : "View: 3rd-Person Orbit (Press V)", ImVec2(-1.0f, 0.0f))) {
+                m_PlayerFirstPerson = !m_PlayerFirstPerson;
+                SyncPlayerAvatarTransformAndCamera(0.0f, /*allowInput=*/false);
+            }
+            if (ImGui::Button("First St", ImVec2(82.0f, 0.0f))) {
+                TeleportPlayerAvatar(44.2f, -26.0f, 180.0f);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Citadel Ramp", ImVec2(104.0f, 0.0f))) {
+                TeleportPlayerAvatar(-22.0f, 0.0f, -90.0f);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Great Bath", ImVec2(-1.0f, 0.0f))) {
+                TeleportPlayerAvatar(-112.8f, -38.8f, 195.0f);
+            }
+            ImGui::TextDisabled("WASD Move | Shift Jog | RMB/Q/E Look | Scroll Zoom");
         }
 
         ImGui::Separator();
@@ -1389,9 +1725,21 @@ private:
     std::vector<int32_t> m_IvcWheelEntities;
     std::vector<int32_t> m_IvcZebuEntities;
     std::vector<int32_t> m_IvcCitizenEntities;
-    std::array<bool, 4> m_PrevIvcPresetKeyDown{ false, false, false, false };
+    std::array<int32_t, 3> m_PlayerAvatarEntities{ -1, -1, -1 };
+    std::array<bool, 5> m_PrevIvcPresetKeyDown{ false, false, false, false, false };
+    bool m_PrevIvcViewToggleKeyDown = false;
     bool m_PrevIvcPauseKeyDown = false;
     bool m_PrevIvcStepKeyDown = false;
+    bool m_PlayerAvatarActive = false;
+    bool m_PlayerFirstPerson = false;
+    bool m_PlayerHasSpawnedOnce = false;
+    int m_PlayerArchetype = 0; // 0=Priest-King Elder, 1=Harappan Merchant, 2=Indus Artisan
+    glm::vec3 m_PlayerPos{ 44.2f, 0.35f, -26.0f };
+    float m_PlayerCamYawRad = 3.14159265f;
+    float m_PlayerCamPitchRad = 0.24f;
+    float m_PlayerFacingYawRad = 3.14159265f;
+    float m_PlayerOrbitDist = 3.85f;
+    float m_PlayerWalkPhase = 0.0f;
     float m_IvcStepAccumulator = 0.0f;
     float m_IvcPolicyLatencyMs = 0.0f;
     float m_IvcWmLatencyMs = 0.0f;

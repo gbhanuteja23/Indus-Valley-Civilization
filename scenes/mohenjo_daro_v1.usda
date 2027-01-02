@@ -2758,5 +2758,32 @@ def Xform "World"
             float3 xformOp:scale = (1.0, 1.0, 1.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
         }
+        def Xform "PlayerAvatar_0" (
+            prepend references = @../assets/ivc/kits_usda/citizen_priest_elder.usda@
+        )
+        {
+            double3 xformOp:translate = (44.200, 0.360, -26.000)
+            quatf xformOp:orient = (1.00000, 0.00000, 0.00000, 0.00000)
+            float3 xformOp:scale = (1.04, 1.04, 1.04)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+        }
+        def Xform "PlayerAvatar_1" (
+            prepend references = @../assets/ivc/kits_usda/citizen_merchant.usda@
+        )
+        {
+            double3 xformOp:translate = (44.200, 0.360, -26.000)
+            quatf xformOp:orient = (1.00000, 0.00000, 0.00000, 0.00000)
+            float3 xformOp:scale = (1.04, 1.04, 1.04)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+        }
+        def Xform "PlayerAvatar_2" (
+            prepend references = @../assets/ivc/kits_usda/citizen_artisan.usda@
+        )
+        {
+            double3 xformOp:translate = (44.200, 0.360, -26.000)
+            quatf xformOp:orient = (1.00000, 0.00000, 0.00000, 0.00000)
+            float3 xformOp:scale = (1.04, 1.04, 1.04)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+        }
     }
 }

@@ -500,6 +500,22 @@ def main() -> None:
         }}"""
         )
 
+    # Interactive Playable Harappan Avatars (Hotkey [5], selectable Priest-King / Merchant / Artisan archetypes!)
+    player_start_x, player_start_z = 44.2, -26.0
+    player_start_y = drain_grade_y(player_start_x, player_start_z)
+    for ai, cit_kit in enumerate(citizen_archetype_kits):
+        dynamic_prims.append(
+            f"""        def Xform "PlayerAvatar_{ai}" (
+            prepend references = @{cit_kit}@
+        )
+        {{
+            double3 xformOp:translate = ({player_start_x:.3f}, {player_start_y:.3f}, {player_start_z:.3f})
+            quatf xformOp:orient = {fmt_quat(quat_y_wxyz(0.0))}
+            float3 xformOp:scale = (1.04, 1.04, 1.04)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+        }}"""
+        )
+
     usda_content = f"""#usda 1.0
 (
     defaultPrim = "World"
@@ -783,6 +799,13 @@ def Xform "World"
                 "fov_deg": 34.0,
                 "mode": "PathTraced",
                 "lock_camera": True,
+            },
+            "5_playable_harappan_avatar": {
+                "spawn": [44.2, round(player_start_y, 3), -26.0],
+                "yaw_deg": 180.0,
+                "fov_deg": 54.0,
+                "mode": "RasterPBR",
+                "lock_camera": False,
             },
         },
     }
