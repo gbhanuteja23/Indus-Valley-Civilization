@@ -99,9 +99,38 @@ Measured via [`scripts/ivc_sim/ivc_world_model.py`](../scripts/ivc_sim/ivc_world
 
 ---
 
-## 5. Future Roadmap (v1.1+)
+## 5. `v1.1` Physics Safety, Dual ONNX World Model Studio & Playable Avatar
 
-* **Cascaded Directional Sun Shadow Maps in `RasterPBR`:** Add real-time 3-cascade CSM shadows from the `27.32°N` sun in `RasterPreviewPass` to complement the compute path tracer's exact ray-traced shadows.
-* **Skeletal Citizen & Zebu Walk Cycles:** Replace rigid instanced citizen/zebu proxies with GPU vertex-skinned instanced walk, water-drawing, and potter's-wheel animations.
-* **Indus Dockyard & Riverine Meluhha Trade Boats:** Extend the eastern Indus river channel with flat-bottomed wooden reed/plank cargo boats, dockside crane/ramp unloading, and steatite seal cargo stamping mechanics.
-* **Interactive Drain Hydraulics & Monsoon Rainfall Mode:** Dynamic water level & flow-velocity visualization inside the covered roadside brick drains, sedimentation soak-pits, and Great Bath corbelled culvert outfall during summer monsoon downpours.
+### 5.1 Traffic, Road-Edge Curb & Crowd Separation Fixes (`IvcMohenjoDaroEnv`)
+* **Zero Off-Road Bullock Carts (`max_road_lateral_error_m = 2.97 m`):** Converted cart loops to orthogonal 6-waypoint routes strictly following `9.0 m` paved avenues, added single-axle in-place bullock-cart turnarounds, registered continuous `±4.35 m` brick-drain curb & roadside Pipal/Neem tree-trunk Jolt colliders, and fixed the coordinate-free `edge_restore_steer` boundary guard.
+* **Zero Cart-Through-Citizen Collisions (`min_cart_citizen_clearance_m = 2.885 m`):** Evaluates a full forward safety capsule spanning `[chassis + draft pole + Zebu team]` (`[-2.5 m, +5.5 m]` longitudinal, `±2.1 m` lateral) that cleanly brakes carts to `0 m/s` whenever any citizen or the playable avatar crosses ahead.
+* **Zero Ramp Crowding / Flickering (`min_pairwise_citizen_dist_m = 0.812 m`):** Extended `EasternCitadelRamp` flush to the Western Blvd floor (`X = -23.6 m`), assigned bidirectional ascending/descending pedestrian lanes on the ramp, distributed waiting citizens around 8-point plaza stroll rings, and added a 2-pass `O(N)` spatial-hash pairwise separation solver (`minDist = 0.84 m`).
+
+### 5.2 Live `World Model Studio` Panel (`Play/Pause [P]`, `Step +1 [N]`, Dual ONNX)
+* [`scripts/ivc_sim/ivc_world_model.py`](../scripts/ivc_sim/ivc_world_model.py) trains and exports **both** opset-17 ONNX models:
+  - [`assets/ivc/models/ivc_logistics_policy.onnx`](../assets/ivc/models/ivc_logistics_policy.onnx) (`policy_mse = 0.003297`)
+  - [`assets/ivc/models/ivc_crowd_dynamics_wm.onnx`](../assets/ivc/models/ivc_crowd_dynamics_wm.onnx) (3-head ensemble `dynamics_mse = 2.2e-5` matching `rt::OnnxWorldModelRunner`)
+* `WorldModelPanel` (`cpp/rt_renderer/src/ui/WorldModelPanel.{h,cpp}`) now binds directly to `ivc_live`, exposing **`Play/Pause (P)`**, **`Step +1 (N)`**, **`Reset`**, `WM Rollout Horizon` slider, CPU ONNX inference latencies, state L2 drift, epistemic uncertainty (`std`), and live cart/crowd safety telemetry.
+
+### 5.3 Interactive 1st/3rd-Person Playable Harappan Avatar (Hotkey `[5]` / `[V]`)
+* Authored `/World/DynamicAgents/PlayerAvatar_0..2` (`Priest-King Elder`, `Harappan Merchant`, `Indus Artisan`) in [`scenes/mohenjo_daro_v1.usda`](../scenes/mohenjo_daro_v1.usda).
+* Pressing **`[5]`** (or launching with `--preset 5`) enters Playable Harappan Avatar Mode (`[V]` toggles **3rd-Person Spring-Arm Orbit ↔ 1st-Person Eye**):
+  - Camera-relative `WASD` walk (`3.1 m/s`) + `Left Shift` jog (`5.8 m/s`), `RMB` drag / `Q`/`E` yaw-pitch orbit, mouse-wheel zoom (`2.2–7.5 m`), procedural stride bob/sway, and Fast-Travel buttons (`First St`, `Citadel Ramp`, `Great Bath`).
+  - Full 2D circle-vs-building-AABB, Citadel revetment wall (with open Eastern Ceremonial Ramp passage `Z ∈ [-4.4..+4.4]`), Great Bath parapet/rim, roadside tree trunk, and bullock-cart collision response.
+  - Feeds live player position into `IvcMohenjoDaroEnv::set_player_avatar_state(x, z, true)` every physics step so oncoming Jolt bullock carts brake and Harappan citizens smoothly yield around you:
+
+![Playable Harappan Avatar Third-Person Exploration in Mohenjo-daro](../images/v1.1/playable_avatar_3p_v11.png)
+
+### 5.4 `v1.1` Verification Scorecard
+* **10-Minute (`36,000`-Step @ 60 Hz) Soak:** `1,007.5 steps/s` · `0` NaNs · `0.0002 m` max wheel-hinge drift · `2.97 m` max road lateral offset · `2.885 m` min cart-citizen clearance · `0.812 m` min pairwise citizen distance.
+* **C++20 + OpenGL 4.6 CTest Suite:** **`10/10` suites PASS** (`11.96 s`).
+* **Upstream Isolation Audit:** `git -C /mnt/d/1-Projects/0-RealityTransformer status --porcelain` → **empty (`0` modifications)**.
+
+---
+
+## 6. Future Roadmap (`v1.2+`)
+
+* **Cascaded Directional Sun Shadow Maps in `RasterPBR`:** Add real-time 3-cascade CSM shadows from the `27.32°N` sun in `RasterPreviewPass` to complement SSAO and the compute path tracer's exact ray-traced shadows.
+* **Skeletal Citizen & Zebu Walk Cycles:** Upgrade procedural walking bob/sway to GPU vertex-skinned instanced walk, water-drawing, and potter's-wheel animations.
+* **Indus Dockyard & Riverine Meluhha Trade Boats:** Extend the eastern Indus river channel with flat-bottomed wooden reed/plank cargo boats, dockside ramp unloading, and interactive steatite seal cargo stamping.
+* **Interactive Drain Hydraulics & Monsoon Rainfall Mode:** Dynamic water level & flow-velocity visualization inside the covered roadside brick drains, sedimentation soak-pits, and Great Bath corbelled culvert outfall.

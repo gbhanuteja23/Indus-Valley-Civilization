@@ -100,4 +100,20 @@ Every architectural module, street dimension, material preset, and dynamic agent
 
 ---
 
+## 5. `v1.1` Upgrade Process (Tracks A → B → C)
+
+Following live user testing of `v1.0` on Windows WSLg, `v1.1` was planned and executed across three sequentially verified and committed tracks:
+
+1. **Track A — Runtime Stability, Traffic Safety, Lunar Night & `World Model Studio` (`76a3b10`):**
+   - Replaced `glCopyImageSubData` (which emitted `GL_INVALID_OPERATION` on WSLg D3D12) with core OpenGL 4.6 DSA `glBlitNamedFramebuffer`.
+   - Eliminated bullock-cart off-road excursions, cart-through-citizen overlap, and Eastern Citadel Ramp pedestrian flickering via orthogonal 6-waypoint avenue routes, continuous `±4.35 m` brick-drain curb & tree-trunk Jolt colliders, `[chassis + draft pole + Zebu]` pedestrian safety-capsule braking, flush ramp geometry, and 2-pass `O(N)` spatial-hash crowd separation.
+   - Extended `SolarEphemeris` to a full 24-hour (`0.00–23.99 h`) solar + opposite-phase lunar cycle with 8 dusk-activated `~2200 K` Harappan terracotta oil lamps and wired both `ivc_logistics_policy.onnx` and 3-head `ivc_crowd_dynamics_wm.onnx` into the top-left `World Model Studio` (`[P]` Play/Pause, `[N]` Step +1).
+2. **Track B — Great Bath Realism, Beer-Lambert Water/Caustics, SSAO, Instanced Trees & Smooth Citizens (`f7e1a01`):**
+   - Resolved the `v1.0` Great Bath path-traced cyan-blob artifact by fixing inverted Blender flat-water triangle winding (`hit.frontFace = (rayDir.y < 0.0)`), pure dielectric `transmission = 1.0`, `TraceBVH(..., anyHit=false, ...)` water-pass sun shadows, warm sunlit courtyard bounce, and defaulting Preset `[3]` to `maxBounces = 7` + A-Trous denoising.
+   - Upgraded `hero_great_bath.usda` (`16,216` tris) with beveled piers, stepped sandstone plinths & capitals, dark teak corbel bolsters, sun-bleached deck tiles, pleated madder drapes, and World-Y waterline brick wetness; added 8-tap `SSAO` contact shadows, `UsdGeomPointInstancer` indigenous Pipal/Neem trees + foliage clusters (`972` total urban instances), 3 smooth lofted citizen archetypes, and seamless 3D-lofted Zebu bullocks.
+3. **Track C — Interactive 1st/3rd-Person Playable Harappan Avatar (`8ea3df7`):**
+   - Added Hotkey `[5]` (`--preset 5`) playable exploration across Mohenjo-daro with `[V]` 3rd-Person Orbit ↔ 1st-Person Eye toggle, 3 selectable Harappan avatars (`Priest-King Elder`, `Harappan Merchant`, `Indus Artisan`), spring-arm camera & city/ramp/tree collision, and live reciprocal cart braking and citizen yielding.
+
+---
+
 **Next Guide:** [02 — C++20 Engine, Instanced OpenUSD Loader & GLSL 460 Shaders →](02-engine-rendering-and-usd-architecture.md)

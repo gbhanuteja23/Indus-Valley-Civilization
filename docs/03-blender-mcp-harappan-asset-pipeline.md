@@ -80,8 +80,27 @@ Audited automatically by [`tools/blender_ivc/verify_kits.py`](../tools/blender_i
 3. **Eastern Lower Town & Gravity-Sloped Drainage (`MohenjoDaroUrbanInstancer`):**
    - `4` N-S `9.0 m` avenues (`X = -18, +46, +122, +198 m`), `1` Central E-W `9.0 m` trade avenue (`Z = 0 m`), and `10` E-W `3.0 m` residential lanes (`Z = ±40..±192 m`).
    - Continuous monotonic elevation function `drain_grade_y(x, z)` dropping smoothly from `+0.56 m` in the northwest to `0.00 m` at the southeastern outfall culverts (`~0.22%` hydraulic grade), with `44` `drain_soak_pit` traps at every avenue-lane junction.
-   - `359` Lower-Town + `14` Citadel buildings = **`373` buildings** + **`462` infrastructure placements** = **`835` `PointInstancer` instances** (`larger 2F merchant houses` clustered along First Street & Central Avenue; `pottery workshops` concentrated in the eastern artisan quarter near the river bund).
+   - `359` Lower-Town + `14` Citadel buildings = **`373` buildings** + **`462` infrastructure placements** + **`137` indigenous tree & instanced leaf-cluster placements** = **`972` `UsdGeomPointInstancer` instances** (`larger 2F merchant houses` clustered along First Street & Central Avenue; `pottery workshops` concentrated in the eastern artisan quarter near the river bund).
 
 ---
 
-**Next Guide:** [04 — Jolt Wheeled Bullock-Cart Physics, `nanobind` PyTorch Policy & v1.0 Verification →](04-jolt-physics-pytorch-world-model-and-verification.md)
+## 5. `v1.1` Blender 5.3.1 MCP Asset Overhaul (`22/22` Kits PASS)
+
+All PBR exports in [`tools/blender_ivc/mat_library.py`](../tools/blender_ivc/mat_library.py) and [`tools/blender_ivc/export_usda.py`](../tools/blender_ivc/export_usda.py) enforce strict color-space separation (`sRGB` for Base Color maps, `Non-Color` for Normal and Roughness maps) across `19` baked `1024×1024` textures and `22` `.usda` kits:
+
+| `v1.1` Upgraded / New `.usda` Kit | Triangles | Key Architectural & Organic Enhancements |
+| :--- | ---: | :--- |
+| `hero_great_bath.usda` | `16,216` | Beveled `2.2 cm` brick piers, stepped sandstone plinths & capitals, sandstone horizontal tie-courses, dark teak corbel bolsters, overhanging gypsum coping, bleached `Sandstone_Bleached_Tiles` deck contrasting against damp inner tank brick, pleated `Harappan_Madder_Cloth` inner gallery drapes, verandah benches & terracotta amphorae |
+| `tree_pipal_harappan.usda` | `620` | Indigenous sacred Pipal (*Ficus religiosa*) gnarled multi-branch trunk & root flare; tagged as Jolt road-edge obstacle collider |
+| `tree_neem_harappan.usda` | `382` | Indigenous Neem (*Azadirachta indica*) slender avenue shade tree lining Western Blvd (`X = -23.8`), Third Street (`X = +203.8`), public wells & courtyards |
+| `tree_leaf_cluster_harappan.usda` | `80` | Low-poly clustered Harappan canopy cards instanced via OpenUSD `UsdGeomPointInstancer` (`MohenjoDaroUrbanInstancer`) for minimal draw-call overhead |
+| `citizen_priest_elder.usda` | `800` | Smooth lofted draped Harappan elder/priest-king silhouette in trefoil-inspired ivory wrap with fillet headband (also playable Avatar `0`) |
+| `citizen_merchant.usda` | `620` | Smooth lofted merchant archetype in ochre-ochre/cream draped tunic & shoulder wrap (also playable Avatar `1`) |
+| `citizen_artisan.usda` | `780` | Smooth lofted artisan archetype in terracotta-madder draped attire with bangles & chignon bun (also playable Avatar `2`) |
+| `zebu_proxy.usda` | `1,444` | Seamless 3D-lofted (`_add_lofted_curve_3d`) humped *Bos indicus* Zebu draft bullock pair with curved lyre horns, dewlap & timber neck yoke |
+
+![v1.1 Western Citadel, Eastern Ramp & UsdGeomPointInstancer Indigenous Harappan Trees](../images/v1.1/citadel_lowertown_trees_v11.png)
+
+---
+
+**Next Guide:** [04 — Jolt Wheeled Bullock-Cart Physics, `nanobind` PyTorch World Model & Playable Avatar →](04-jolt-physics-pytorch-world-model-and-verification.md)

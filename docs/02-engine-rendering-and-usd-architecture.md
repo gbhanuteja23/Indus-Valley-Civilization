@@ -96,4 +96,28 @@ When the user presses Hotkey **`3`** (*Great Bath Photomode*) or Hotkey **`4`** 
 
 ---
 
+## 4. `v1.1` Shader & Rendering Upgrades
+
+### 4.1 WSLg D3D12 `glBlitNamedFramebuffer` + 8-Tap SSAO Contact Shadows
+* **`0` OpenGL Errors on WSLg D3D12:** Replaced `glCopyImageSubData` in [`RasterPreviewPass.cpp`](../cpp/rt_renderer/src/renderer/RasterPreviewPass.cpp) with core OpenGL 4.6 DSA `glBlitNamedFramebuffer` for the refractive color/ray-distance snapshots, eliminating `GL_INVALID_OPERATION` spam on Windows WSLg while restoring live screen-space refraction.
+* **Fast 8-Tap SSAO (`cpp/rt_renderer/shaders/post/ssao_apply.frag`):** Reuses `m_RefractSnapshotFBO` after the opaque geometry pass to project grounded ambient-occlusion contact shadows into wall-to-floor corners, staircases, doorway recesses, and beneath citizens and bullock carts.
+
+### 4.2 True Beer-Lambert Depth Absorption, Dual-Scroll Caustics & Wet Waterline Bricks
+* **Translucent Shallow Water (`water_great_bath.frag` & `pathtrace.comp`):**
+  - Uses optical extinction $\boldsymbol{\sigma}_a = (0.55, 0.16, 0.12)\,\text{m}^{-1}$ so red wavelengths attenuate fastest over the `1.95 m` Great Bath depth while revealing all 10 submerged brick steps fading smoothly into luminous turquoise (`scatterColor = vec3(0.06, 0.24, 0.26)`).
+  - Projects animated dual-scroll underwater **solar caustics** onto submerged steps and floor masonry (`pbr_preview.frag` + `water_great_bath.frag`) and dampens calm enclosed pool capillary ripples (`amp = 0.0065`).
+  - **Path-Tracer TIR Fix:** Fixed Blender's downward-wound flat water-plane triangles (`geomN = (0, -1, 0)`) in `pathtrace.comp` via explicit `hit.frontFace = (rayDir.y < 0.0)`, pure dielectric `transmission = 1.0`, `TraceBVH(..., anyHit=false, ...)` water-pass solar shadow evaluation, and Preset `[3]` defaults (`maxBounces = 7`, `enableDenoiser = true`, `solarHour = 10.65 h`).
+* **World-Y Capillary Waterline Brick Wetness (`pbr_preview.frag` & `pathtrace.comp`):** Within the Great Bath inner tank perimeter (`Y ∈ [7.06..7.48 m]`), damp rim bricks darken albedo by `38%` and drop roughness from `0.86` to `0.22` for crisp wet specular glints along the water edge.
+
+| **`v1.1` Great Bath `RasterPBR` (Beer-Lambert + Caustics + SSAO)** | **`v1.1` Great Bath `PathTraced` (7 Bounces + A-Trous Denoiser)** |
+| :---: | :---: |
+| ![v1.1 Great Bath RasterPBR](../images/v1.1/great_bath_raster_v11.png) | ![v1.1 Great Bath PathTraced](../images/v1.1/great_bath_pathtraced_v11.png) |
+
+### 4.3 24-Hour `27.32°N` Lunar Night Sky & Terracotta Oil-Lamp Pools
+* Extended `SolarEphemeris` and `SolarAtmosphereUBO` across `0.00–23.99 h` with an opposite-phase Full Moon trajectory, procedural lunar Maria disk + 3D starfield (`sky_gradient.frag`), cool silver lunar water reflections (`water_great_bath.frag`), and 8 dusk-activated `~2200 K` Harappan terracotta oil-lamp / gateway brazier lights illuminating the Great Bath colonnade, Eastern Citadel Ramp, and First Street crossroads (`19.98 h` below):
+
+![Mohenjo-daro at 19.98 h under Full Moon, Starfield and Warm 2200K Terracotta Oil Lamps](../images/v1.1/night_1998h_lunar_lamps.png)
+
+---
+
 **Next Guide:** [03 — Parametric Blender 5.3.1 MCP Asset Kit & Bipartite City Assembly →](03-blender-mcp-harappan-asset-pipeline.md)
