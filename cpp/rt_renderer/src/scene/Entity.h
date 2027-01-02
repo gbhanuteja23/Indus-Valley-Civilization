@@ -2,6 +2,8 @@
 
 #include "scene/Transform.h"
 
+#include <glm/vec4.hpp>
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -19,6 +21,8 @@ struct Entity {
     bool visible = true;
     int32_t parentIndex = kInvalidIndex;
     std::vector<uint32_t> children;
+    // GPU skeletal/procedural animation parameters: .x = gaitPhaseRad, .y = speedNorm, .z = rigType (0=None,1=Humanoid,2=Zebu), .w = seed
+    glm::vec4 animParams{ 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
 } // namespace RealityTransformer

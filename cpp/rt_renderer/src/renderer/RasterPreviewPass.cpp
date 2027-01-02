@@ -273,6 +273,19 @@ void RasterPreviewPass::Render(Scene& scene, bool wireframe) {
             ent.id,
             matFlags,
             0u);
+        // Inherit skeletal rig animation parameters from root agent entity (Citizen / Playable Avatar / Zebu)
+        glm::vec4 anim = ent.animParams;
+        int32_t pIdx = ent.parentIndex;
+        int guard = 0;
+        while (anim.z < 0.5f && pIdx >= 0 && static_cast<size_t>(pIdx) < scene.entities.size() && guard++ < 4) {
+            const Entity& pEnt = scene.entities[static_cast<size_t>(pIdx)];
+            if (pEnt.animParams.z >= 0.5f) {
+                anim = pEnt.animParams;
+                break;
+            }
+            pIdx = pEnt.parentIndex;
+        }
+        inst.animParams = anim;
         m_InstanceScratch.push_back(inst);
     }
 

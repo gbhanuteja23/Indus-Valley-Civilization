@@ -31,6 +31,18 @@ void ViewportPanel::OnImGuiRender(uint32_t displayTexId) {
     if (displayTexId != 0u && m_Width > 0u && m_Height > 0u) {
         const ImTextureID texHandle = static_cast<ImTextureID>(static_cast<uintptr_t>(displayTexId));
         ImGui::Image(texHandle, avail, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+        const ImVec2 rMin = ImGui::GetItemRectMin();
+        const ImVec2 rMax = ImGui::GetItemRectMax();
+        m_ContentMinX = rMin.x;
+        m_ContentMinY = rMin.y;
+        m_ContentMaxX = rMax.x;
+        m_ContentMaxY = rMax.y;
+    } else {
+        const ImVec2 pos = ImGui::GetWindowPos();
+        m_ContentMinX = pos.x;
+        m_ContentMinY = pos.y;
+        m_ContentMaxX = pos.x + avail.x;
+        m_ContentMaxY = pos.y + avail.y;
     }
 
     ImGui::End();

@@ -119,6 +119,7 @@ struct RasterInstanceGPU {
     mat4 model;
     mat4 normalMatrix;
     uvec4 objectMeta;
+    vec4 animParams;
 };
 layout(std430, binding = 5) readonly buffer InstanceBuffer {
     RasterInstanceGPU instances[];

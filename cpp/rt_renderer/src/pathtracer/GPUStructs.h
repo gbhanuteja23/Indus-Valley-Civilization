@@ -96,6 +96,7 @@ struct alignas(16) RasterInstanceGPU {
     glm::mat4 model{ 1.0f };
     glm::mat4 normalMatrix{ 1.0f };
     glm::uvec4 objectMeta{ 0u }; // .x = materialIndex, .y = entityID, .z = flags, .w = 0
+    glm::vec4 animParams{ 0.0f }; // .x = gaitPhaseRad, .y = speedNorm, .z = rigType, .w = seed
 };
 
 // Compile-time std430 / std140 layout guarantees
@@ -177,7 +178,7 @@ static_assert(alignof(SolarAtmosphereUBO) == 16, "SolarAtmosphereUBO must be 16-
 static_assert(std::is_trivially_copyable_v<SolarAtmosphereUBO>, "SolarAtmosphereUBO must be trivially copyable");
 static_assert(std::is_standard_layout_v<SolarAtmosphereUBO>, "SolarAtmosphereUBO must be standard layout");
 
-static_assert(sizeof(RasterInstanceGPU) == 144, "RasterInstanceGPU must be 144 bytes");
+static_assert(sizeof(RasterInstanceGPU) == 160, "RasterInstanceGPU must be 160 bytes");
 static_assert(alignof(RasterInstanceGPU) == 16, "RasterInstanceGPU must be 16-byte aligned");
 static_assert(std::is_trivially_copyable_v<RasterInstanceGPU>, "RasterInstanceGPU must be trivially copyable");
 static_assert(std::is_standard_layout_v<RasterInstanceGPU>, "RasterInstanceGPU must be standard layout");

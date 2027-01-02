@@ -202,6 +202,7 @@ add_library(RealityTransformerEditor STATIC
     src/editor/TelemetryPanel.cpp
     src/editor/StagePanel.cpp
     src/editor/StageFileDialog.cpp
+    src/editor/MohenjoDaroMapOverlay.cpp
     src/stage/StageManager.cpp
 )
 target_include_directories(RealityTransformerEditor PUBLIC

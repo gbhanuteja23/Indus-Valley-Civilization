@@ -5,6 +5,7 @@
 #include "editor/ControlsPanel.h"
 #include "editor/ImGuiLayer.h"
 #include "editor/MaterialEditorPanel.h"
+#include "editor/MohenjoDaroMapOverlay.h"
 #include "editor/StageFileDialog.h"
 #include "editor/StagePanel.h"
 #include "editor/TelemetryPanel.h"
@@ -653,10 +654,16 @@ protected:
         m_LastFrameMs = deltaTime * 1000.0f;
         m_LastFPS = (deltaTime > 1e-6f) ? (1.0f / deltaTime) : 0.0f;
 
-        if (Input::IsKeyDown(GLFW_KEY_ESCAPE) && !m_StageFileDialog.IsOpen()) {
-            RequestExit();
-            return;
+        const bool escDown = Input::IsKeyDown(GLFW_KEY_ESCAPE);
+        if (escDown && !m_PrevEscKeyDown && !m_StageFileDialog.IsOpen()) {
+            if (m_MapExpanded) {
+                m_MapExpanded = false;
+            } else {
+                RequestExit();
+                return;
+            }
         }
+        m_PrevEscKeyDown = escDown;
 
         if (!m_CLI.headless && !m_StageFileDialog.IsOpen()) {
             Input::SetViewportHovered(m_ViewportPanel.IsHovered());
@@ -693,6 +700,17 @@ protected:
                     }
                     m_PrevIvcViewToggleKeyDown = vDown;
                 }
+                // Hotkey M toggles the Expanded Mohenjo-daro City Map Overlay (especially in Avatar mode [5]!)
+                if (m_ActiveIvcPreset != 3 && m_ActiveIvcPreset != 4) {
+                    const bool mDown = Input::IsKeyDown(GLFW_KEY_M);
+                    if (mDown && !m_PrevMapToggleKeyDown) {
+                        m_MapExpanded = !m_MapExpanded;
+                        if (m_MapExpanded && Input::IsCursorCaptured()) {
+                            Input::SetCursorCaptured(false);
+                        }
+                    }
+                    m_PrevMapToggleKeyDown = mDown;
+                }
                 if (m_IvcEnv) {
                     const bool pDown = Input::IsKeyDown(GLFW_KEY_P);
                     if (pDown && !m_PrevIvcPauseKeyDown) {
@@ -721,9 +739,9 @@ protected:
                                         (Input::IsKeyDown(GLFW_KEY_LEFT_CONTROL) ? 1.0f : 0.0f)) * deltaTime * 0.8f;
                 m_WorldModel.SetManualFlightInputs(thrDelta, pitch, roll, yaw);
             } else if (m_PlayerAvatarActive && !typingText) {
-                const bool viewportActive = m_ViewportPanel.IsHovered() || m_ViewportPanel.IsFocused() || Input::IsCursorCaptured();
+                const bool viewportActive = !m_MapExpanded && (m_ViewportPanel.IsHovered() || m_ViewportPanel.IsFocused() || Input::IsCursorCaptured());
                 SyncPlayerAvatarTransformAndCamera(deltaTime, viewportActive);
-            } else if (!m_IvcCameraLocked &&
+            } else if (!m_MapExpanded && !m_IvcCameraLocked &&
                        (!isTejasLive || m_WorldModel.GetFlightCameraMode() == FlightCameraMode::FreeFly) &&
                        (m_ViewportPanel.IsHovered() || m_ViewportPanel.IsFocused() || Input::IsCursorCaptured())) {
                 m_Scene.camera.UpdateFromInput(deltaTime, true);
@@ -870,6 +888,43 @@ protected:
         if (vpW > 0u && vpH > 0u) {
             m_ViewportRenderer->Resize(vpW, vpH);
             m_Scene.camera.SetViewportSize(vpW, vpH);
+        }
+
+        // Render Top-Right Viewport Minimap & [M] Expandable Full-City Map Overlay during interactive exploration views
+        // (Auto-hidden in Path-Traced Photomodes [3] & [4] so photomode captures stay spotless!)
+        if ((m_IvcHotkeysEnabled || m_IvcEnv != nullptr) && m_ActiveIvcPreset != 3 && m_ActiveIvcPreset != 4) {
+            MohenjoDaroMapState mapState{};
+            mapState.vpMinX = m_ViewportPanel.GetContentMinX();
+            mapState.vpMinY = m_ViewportPanel.GetContentMinY();
+            mapState.vpMaxX = m_ViewportPanel.GetContentMaxX();
+            mapState.vpMaxY = m_ViewportPanel.GetContentMaxY();
+            mapState.avatarMode = m_PlayerAvatarActive;
+            if (m_PlayerAvatarActive) {
+                mapState.focusX = m_PlayerPos.x;
+                mapState.focusY = m_PlayerPos.y;
+                mapState.focusZ = m_PlayerPos.z;
+                mapState.headingYawRad = m_PlayerCamYawRad;
+            } else {
+                const glm::vec3 cPos = m_Scene.camera.GetPosition();
+                const glm::vec3 cFwd = m_Scene.camera.GetForward();
+                mapState.focusX = cPos.x;
+                mapState.focusY = cPos.y;
+                mapState.focusZ = cPos.z;
+                mapState.headingYawRad = std::atan2(cFwd.x, cFwd.z);
+            }
+            mapState.solarHour = m_Scene.environment.solar.solarHour;
+            mapState.lampsLit = (mapState.solarHour >= 17.8f || mapState.solarHour <= 6.2f);
+            if (m_IvcEnv) {
+                mapState.cartStates = m_IvcEnv->cart_states_data();
+                mapState.numCarts = rt::IvcMohenjoDaroEnv::kNumCarts;
+                mapState.citizenStates = m_IvcEnv->citizen_data();
+                mapState.numCitizens = rt::IvcMohenjoDaroEnv::kNumCitizens;
+            }
+            mapState.expanded = &m_MapExpanded;
+            mapState.onFastTravel = [this](float tx, float tz, float tyawDeg) {
+                TeleportPlayerAvatar(tx, tz, tyawDeg);
+            };
+            m_MapOverlay.OnImGuiRender(mapState);
         }
 
         m_ViewportRenderer->Render(m_Scene, m_RenderMode, m_PTSettings);
@@ -1101,34 +1156,43 @@ private:
         }
 
         const float* zebus = m_IvcEnv->zebu_poses_data();
+        const float simDt = m_IvcEnv->spec().dt_sec;
         for (int i = 0; i < rt::IvcMohenjoDaroEnv::kNumCarts; ++i) {
             const int32_t entIdx = m_IvcZebuEntities[static_cast<size_t>(i)];
             if (entIdx >= 0 && static_cast<size_t>(entIdx) < m_Scene.entities.size()) {
                 const float* z = zebus + static_cast<size_t>(i) * 7u;
-                auto& tr = m_Scene.entities[static_cast<size_t>(entIdx)].transform;
-                tr.SetPosition(glm::vec3(z[0], z[1], z[2]));
-                tr.SetRotation(glm::quat(z[6], z[3], z[4], z[5]));
+                const float* c = carts + static_cast<size_t>(i) * 13u;
+                const float cartSpd = std::hypot(c[7], c[9]);
+                const float zebuSpdNorm = std::clamp(cartSpd / 1.45f, 0.0f, 1.35f);
+                m_ZebuWalkPhases[static_cast<size_t>(i)] += simDt * cartSpd * 3.8f;
+
+                auto& zEnt = m_Scene.entities[static_cast<size_t>(entIdx)];
+                zEnt.transform.SetPosition(glm::vec3(z[0], z[1], z[2]));
+                zEnt.transform.SetRotation(glm::quat(z[6], z[3], z[4], z[5]));
+                zEnt.animParams = glm::vec4(
+                    m_ZebuWalkPhases[static_cast<size_t>(i)] + static_cast<float>(i) * 0.9f,
+                    zebuSpdNorm,
+                    2.0f,
+                    static_cast<float>(i));
             }
         }
 
         const float* citizens = m_IvcEnv->citizen_data();
-        const float walkClock = static_cast<float>(m_IvcEnv->step_count()) * m_IvcEnv->spec().dt_sec;
+        const float walkClock = static_cast<float>(m_IvcEnv->step_count()) * simDt;
         for (int i = 0; i < rt::IvcMohenjoDaroEnv::kNumCitizens; ++i) {
             const int32_t entIdx = m_IvcCitizenEntities[static_cast<size_t>(i)];
             if (entIdx >= 0 && static_cast<size_t>(entIdx) < m_Scene.entities.size()) {
                 const float* p = citizens + static_cast<size_t>(i) * 6u;
                 const float spd = std::clamp(p[4], 0.0f, 2.2f);
-                const float strideWeight = std::clamp(spd / 1.25f, 0.0f, 1.0f);
-                const float gaitPhase = walkClock * (4.6f + 1.8f * strideWeight) + static_cast<float>(i) * 0.73f;
-                const float bobY = std::abs(std::sin(gaitPhase)) * 0.032f * strideWeight;
-                const float swayRoll = std::sin(gaitPhase) * 0.034f * strideWeight;
+                const float strideWeight = std::clamp(spd / 1.15f, 0.0f, 1.40f);
+                const float gaitPhase = walkClock * (4.4f + 2.2f * strideWeight) + static_cast<float>(i) * 0.73f;
 
-                auto& tr = m_Scene.entities[static_cast<size_t>(entIdx)].transform;
-                tr.SetPosition(glm::vec3(p[0], p[1] + bobY, p[2]));
+                auto& cEnt = m_Scene.entities[static_cast<size_t>(entIdx)];
+                cEnt.transform.SetPosition(glm::vec3(p[0], p[1], p[2]));
                 const float halfYaw = (p[3] + 3.14159265f) * 0.5f;
-                const glm::quat qYaw(std::cos(halfYaw), 0.0f, std::sin(halfYaw), 0.0f);
-                const glm::quat qSway(std::cos(swayRoll * 0.5f), 0.0f, 0.0f, std::sin(swayRoll * 0.5f));
-                tr.SetRotation(qYaw * qSway);
+                cEnt.transform.SetRotation(glm::quat(std::cos(halfYaw), 0.0f, std::sin(halfYaw), 0.0f));
+                // Drive true GPU skeletal leg/knee/arm/dhoti stride & idle breathing in pbr_preview.vert!
+                cEnt.animParams = glm::vec4(gaitPhase, strideWeight, 1.0f, static_cast<float>(i) * 0.37f);
             }
         }
 
@@ -1320,13 +1384,15 @@ private:
             const glm::vec2 camRight(-std::cos(m_PlayerCamYawRad), std::sin(m_PlayerCamYawRad));
             glm::vec2 moveDir = camFwd * fwdIn + camRight * rightIn;
             const float moveLen = glm::length(moveDir);
+            float targetAnimSpeed = 0.0f;
             if (moveLen > 1e-3f) {
                 moveDir /= moveLen;
                 const bool sprinting = Input::IsKeyDown(GLFW_KEY_LEFT_SHIFT);
                 const float speed = sprinting ? 5.8f : 3.1f;
                 m_PlayerPos.x += moveDir.x * speed * dt;
                 m_PlayerPos.z += moveDir.y * speed * dt;
-                m_PlayerWalkPhase += dt * (sprinting ? 11.0f : 6.8f);
+                targetAnimSpeed = sprinting ? 1.50f : 1.00f;
+                m_PlayerWalkPhase += dt * (sprinting ? 10.6f : 6.8f);
                 moving = true;
 
                 const float targetYaw = std::atan2(moveDir.x, moveDir.y);
@@ -1335,9 +1401,16 @@ private:
                 while (diff < -3.14159265f) diff += 6.28318530f;
                 m_PlayerFacingYawRad += diff * std::min(1.0f, dt * 11.0f);
             }
+            m_PlayerAnimSpeed += (targetAnimSpeed - m_PlayerAnimSpeed) * std::min(1.0f, dt * 10.0f);
             if (m_PlayerFirstPerson) {
                 m_PlayerFacingYawRad = m_PlayerCamYawRad;
             }
+        } else if (m_CLI.headless) {
+            // Showcase crisp articulated mid-stride skeletal pose during headless --preset 5 capture
+            m_PlayerWalkPhase = 1.15f;
+            m_PlayerAnimSpeed = 1.05f;
+        } else {
+            m_PlayerAnimSpeed += (0.0f - m_PlayerAnimSpeed) * std::min(1.0f, dt * 10.0f);
         }
 
         ResolvePlayerAvatarCollisions2D(m_PlayerPos.x, m_PlayerPos.z);
@@ -1349,20 +1422,20 @@ private:
         }
 
         // Show only the selected draped archetype in 3rd-person; hide all 3 in 1st-person eye mode
-        const float bobY = moving ? (std::abs(std::sin(m_PlayerWalkPhase)) * 0.042f) : 0.0f;
-        const float swayRoll = moving ? (std::sin(m_PlayerWalkPhase) * 0.040f) : 0.0f;
+        const float bobY = moving ? (std::abs(std::sin(m_PlayerWalkPhase)) * 0.036f) : 0.0f;
         const float halfYaw = (m_PlayerFacingYawRad + 3.14159265f) * 0.5f;
-        const glm::quat qAvatar = glm::quat(std::cos(halfYaw), 0.0f, std::sin(halfYaw), 0.0f) *
-                                  glm::quat(std::cos(swayRoll * 0.5f), 0.0f, 0.0f, std::sin(swayRoll * 0.5f));
+        const glm::quat qAvatar(std::cos(halfYaw), 0.0f, std::sin(halfYaw), 0.0f);
 
         for (int a = 0; a < 3; ++a) {
             const int32_t entIdx = m_PlayerAvatarEntities[static_cast<size_t>(a)];
             const bool show = m_PlayerAvatarActive && !m_PlayerFirstPerson && (a == m_PlayerArchetype);
             SetEntitySubtreeVisible(entIdx, show);
             if (entIdx >= 0 && static_cast<size_t>(entIdx) < m_Scene.entities.size()) {
-                auto& tr = m_Scene.entities[static_cast<size_t>(entIdx)].transform;
-                tr.SetPosition(glm::vec3(m_PlayerPos.x, m_PlayerPos.y + bobY, m_PlayerPos.z));
-                tr.SetRotation(qAvatar);
+                auto& pEnt = m_Scene.entities[static_cast<size_t>(entIdx)];
+                pEnt.transform.SetPosition(glm::vec3(m_PlayerPos.x, m_PlayerPos.y, m_PlayerPos.z));
+                pEnt.transform.SetRotation(qAvatar);
+                // Drive GPU skeletal walk / Shift-jog / breathing idle rig in pbr_preview.vert!
+                pEnt.animParams = glm::vec4(m_PlayerWalkPhase, m_PlayerAnimSpeed, 1.0f, 0.25f);
             }
         }
 
@@ -1402,6 +1475,9 @@ private:
         using RealityTransformer::RenderMode;
         m_ActiveIvcPreset = presetId;
         m_PlayerAvatarActive = (presetId == 5);
+        if (presetId == 3 || presetId == 4) {
+            m_MapExpanded = false;
+        }
         if (!m_PlayerAvatarActive) {
             if (m_IvcEnv) {
                 m_IvcEnv->set_player_avatar_state(0.0f, 0.0f, false);
@@ -1540,6 +1616,9 @@ private:
                 m_PlayerFirstPerson = !m_PlayerFirstPerson;
                 SyncPlayerAvatarTransformAndCamera(0.0f, /*allowInput=*/false);
             }
+            if (ImGui::Button(m_MapExpanded ? "Close City Map (Press M)" : "Expand City Map (Press M)", ImVec2(-1.0f, 0.0f))) {
+                m_MapExpanded = !m_MapExpanded;
+            }
             if (ImGui::Button("First St", ImVec2(82.0f, 0.0f))) {
                 TeleportPlayerAvatar(44.2f, -26.0f, 180.0f);
             }
@@ -1551,7 +1630,7 @@ private:
             if (ImGui::Button("Great Bath", ImVec2(-1.0f, 0.0f))) {
                 TeleportPlayerAvatar(-112.8f, -38.8f, 195.0f);
             }
-            ImGui::TextDisabled("WASD Move | Shift Jog | RMB/Q/E Look | Scroll Zoom");
+            ImGui::TextDisabled("WASD Move | Shift Jog | RMB/Q/E Look | M Map");
         }
 
         ImGui::Separator();
@@ -1619,6 +1698,7 @@ private:
     RealityTransformer::WorldModelPanel m_WorldModelPanel;
     RealityTransformer::StagePanel m_StagePanel;
     RealityTransformer::StageFileDialog m_StageFileDialog;
+    RealityTransformer::MohenjoDaroMapOverlay m_MapOverlay;
     std::filesystem::path m_StagesDir;
 
     RealityTransformer::RenderMode m_RenderMode = RealityTransformer::RenderMode::PathTraced;
@@ -1642,6 +1722,10 @@ private:
     std::vector<int32_t> m_IvcCitizenEntities;
     std::array<int32_t, 3> m_PlayerAvatarEntities{ -1, -1, -1 };
     std::array<bool, 5> m_PrevIvcPresetKeyDown{ false, false, false, false, false };
+    std::array<float, 14> m_ZebuWalkPhases{};
+    bool m_PrevEscKeyDown = false;
+    bool m_PrevMapToggleKeyDown = false;
+    bool m_MapExpanded = false;
     bool m_PrevIvcViewToggleKeyDown = false;
     bool m_PrevIvcPauseKeyDown = false;
     bool m_PrevIvcStepKeyDown = false;
@@ -1655,6 +1739,7 @@ private:
     float m_PlayerFacingYawRad = 3.14159265f;
     float m_PlayerOrbitDist = 3.85f;
     float m_PlayerWalkPhase = 0.0f;
+    float m_PlayerAnimSpeed = 0.0f;
     float m_IvcStepAccumulator = 0.0f;
     float m_IvcPolicyLatencyMs = 0.0f;
     float m_IvcWmLatencyMs = 0.0f;

@@ -440,23 +440,25 @@ def _build_zebu_proxy(mats: dict, export_usda, win_root: str) -> dict:
                 ],
                 segs=7,
             )
-        # 4. Seamless jointed legs + dark cloven hooves (rooted solidly inside torso!)
+        # 4. Canonical symmetric rest-pose jointed legs + dark cloven hooves (ready for GPU quadruped gait skinning!)
         for lx in (-0.165, +0.165):
-            for ly, stride in ((-0.52, -0.03), (+0.50, +0.03)):
+            for ly in (-0.52, +0.50):
                 _add_lofted_tube(
                     bm_hide,
                     [
-                        ((sx + lx * 0.90, ly, 0.84), (0.085, 0.10)),
-                        ((sx + lx, ly + stride * 0.5, 0.46), (0.055, 0.062)),
-                        ((sx + lx, ly + stride, 0.08), (0.044, 0.050)),
+                        ((sx + lx * 0.92, ly, 0.86), (0.088, 0.102)),
+                        ((sx + lx * 0.98, ly, 0.64), (0.068, 0.076)),
+                        ((sx + lx,        ly, 0.45), (0.056, 0.062)),
+                        ((sx + lx,        ly, 0.25), (0.048, 0.054)),
+                        ((sx + lx,        ly, 0.08), (0.044, 0.050)),
                     ],
                     segs=8,
                 )
                 _add_lofted_tube(
                     bm_horns,
                     [
-                        ((sx + lx, ly + stride + 0.01, 0.00), (0.052, 0.062)),
-                        ((sx + lx, ly + stride, 0.09), (0.046, 0.052)),
+                        ((sx + lx, ly + 0.01, 0.00), (0.052, 0.062)),
+                        ((sx + lx, ly,        0.09), (0.046, 0.052)),
                     ],
                     segs=8,
                 )
@@ -514,27 +516,31 @@ def _build_draped_harappan_humanoid(
     bm_cloth2 = bmesh.new()
     bm_hair = bmesh.new()
 
-    # 1. Natural walking-stance calves, ankles & sandals/feet (Z: 0.00 .. 0.48 m)
-    for sx, stride_y in ((-0.095, +0.045), (+0.095, -0.045)):
+    # 1. Canonical symmetric A-pose jointed legs (ankles Z=0.08, knees Z=0.48, hips Z=0.88) for smooth GPU LBS walk/jog!
+    for sx in (-0.098, +0.098):
         _add_lofted_tube(
             bm_skin,
             [
-                ((sx, stride_y + 0.03, 0.00), (0.052, 0.095)),
-                ((sx, stride_y + 0.01, 0.07), (0.046, 0.062)),
-                ((sx, stride_y * 0.6, 0.28), (0.058, 0.062)),
-                ((sx, 0.0, 0.50), (0.068, 0.072)),
+                ((sx, +0.035, 0.00), (0.050, 0.095)),
+                ((sx, +0.008, 0.08), (0.045, 0.060)),
+                ((sx,  0.000, 0.28), (0.056, 0.060)),
+                ((sx,  0.000, 0.48), (0.062, 0.066)),
+                ((sx,  0.000, 0.68), (0.072, 0.076)),
+                ((sx,  0.000, 0.86), (0.078, 0.082)),
             ],
             segs=8,
         )
 
-    # 2. Pleated Harappan lower cotton dhoti / lungi wrap (Z: 0.34 .. 0.96 m)
+    # 2. Multi-ring pleated Harappan lower cotton dhoti / lungi wrap (Z: 0.36 .. 0.96 m -> flexes smoothly with thigh stride!)
     _add_lofted_tube(
         bm_cloth2,
         [
-            ((0.0, 0.00, 0.34), (0.185, 0.145)),
-            ((0.0, 0.01, 0.56), (0.195, 0.150)),
-            ((0.0, 0.00, 0.78), (0.178, 0.135)),
-            ((0.0, 0.00, 0.96), (0.168, 0.125)),
+            ((0.0, 0.00, 0.36), (0.184, 0.140)),
+            ((0.0, 0.00, 0.48), (0.192, 0.146)),
+            ((0.0, 0.00, 0.62), (0.190, 0.144)),
+            ((0.0, 0.00, 0.76), (0.180, 0.136)),
+            ((0.0, 0.00, 0.88), (0.172, 0.128)),
+            ((0.0, 0.00, 0.96), (0.166, 0.124)),
         ],
         segs=12,
     )
@@ -587,23 +593,25 @@ def _build_draped_harappan_humanoid(
             segs=12,
         )
 
-    # 4. Smooth tapered arms & hands in natural counter-swing walking pose
-    for sx, arm_swing in ((-0.235, -0.05), (+0.235, +0.05)):
+    # 4. Canonical symmetric A-pose jointed arms (shoulders Z=1.30, elbows Z=1.09, wrists Z=0.88, cleanly cleared at |X|>=0.215!)
+    for sx in (-0.238, +0.238):
         top_mat_bm = bm_cloth1 if (has_turban or (has_priest_shawl and sx < 0)) else bm_skin
         _add_lofted_tube(
             top_mat_bm,
             [
-                ((sx * 0.92, 0.0, 1.31), (0.062, 0.062)),
-                ((sx, arm_swing * 0.5, 1.12), (0.050, 0.052)),
+                ((sx * 0.90, 0.0, 1.31), (0.060, 0.060)),
+                ((sx * 0.98, 0.0, 1.20), (0.054, 0.054)),
+                ((sx * 1.02, 0.0, 1.09), (0.048, 0.050)),
             ],
             segs=8,
         )
         _add_lofted_tube(
             bm_skin,
             [
-                ((sx, arm_swing * 0.5, 1.13), (0.048, 0.050)),
-                ((sx * 0.98, arm_swing, 0.92), (0.040, 0.044)),
-                ((sx * 0.96, arm_swing * 1.2, 0.83), (0.036, 0.048)),
+                ((sx * 1.02, 0.0, 1.10), (0.047, 0.049)),
+                ((sx * 1.04, 0.0, 0.98), (0.042, 0.044)),
+                ((sx * 1.05, 0.0, 0.88), (0.038, 0.042)),
+                ((sx * 1.05, 0.01, 0.79), (0.034, 0.046)),
             ],
             segs=8,
         )

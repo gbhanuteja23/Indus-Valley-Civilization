@@ -1,6 +1,6 @@
-# Indus Valley Civilization (Mature Harappan c. 2500 BCE) — Mohenjo-daro Simulation v1.1
+# Indus Valley Civilization (Mature Harappan c. 2500 BCE) — Mohenjo-daro Simulation v1.2
 
-![The Great Bath v1.1 — Progressive GLSL 460 Compute Path Tracing with Beer-Lambert Depth Absorption, Submerged Steps, Beveled Harappan Piers & Madder Gallery Drapes](images/v1.1/great_bath_pathtraced_v11.png)
+![The Great Bath v1.2 — Progressive GLSL 460 Compute Path Tracing with Hanging Terracotta Lamps, Beer-Lambert Depth Absorption, Submerged Steps & Madder Gallery Drapes](images/v1.2/great_bath_pathtraced_v12.png)
 
 > **Interactive Real-Time OpenGL 4.6 Hardware-Instanced PBR + Progressive GLSL 460 Compute Path-Traced Urban, Hydraulic, Physics & Neural Crowd-Logistics Simulation of Mature Harappan Mohenjo-daro (c. 2600–1900 BCE).**
 >
@@ -8,22 +8,30 @@
 
 ---
 
-## Live Studio Gallery (`RealityTransformer Studio v1.1`)
+## Live Studio Gallery (`RealityTransformer Studio v1.2`)
 
-| **Great Bath `RasterPBR` (Live Beer-Lambert + Caustics + SSAO)** | **Playable 1st/3rd-Person Harappan Avatar (Hotkey `[5]` / `[V]`)** |
+| **Great Bath Nighttime (`21.8 h`) — Physical Hanging Terracotta Lamps** | **Playable Rigged Harappan Avatar (`[5]` / `[V]` / `[M]` City Map)** |
 | :---: | :---: |
-| ![Great Bath v1.1 Live RasterPBR with Translucent Turquoise Water, Caustics, Wet Rim Bricks & Draped Citizens](images/v1.1/great_bath_raster_v11.png) | ![Playable Harappan Avatar Third-Person Exploration on First Street with Reciprocal Bullock-Cart Braking & Citizens](images/v1.1/playable_avatar_3p_v11.png) |
-| *Real-time `RasterPBR` (`0` WSLg D3D12 GL errors via `glBlitNamedFramebuffer`): translucent Beer-Lambert water over submerged steps, dual-scroll solar caustics, capillary waterline brick wetness, SSAO contact shadows, beveled piers, madder cloth drapes, and smooth lofted Harappan citizens.* | *Hotkey `[5]` interactive exploration (`WASD` + `Shift` jog, `[V]` 1st/3rd-person toggle, 3 selectable Harappan archetypes): spring-arm camera, city/ramp/tree collision, and live reciprocal Jolt cart braking & citizen yielding.* |
+| ![Great Bath at Night with Physical 4-Spout Hanging Terracotta Oil Lamps, Flickering Wicks & Translucent Moonlit Water](images/v1.2/great_bath_hanging_lamps_v12.png) | ![GPU Skeletal Walk/Jog Rigged Harappan Avatar & Citizens on First Street with Branching Alpha-Cutout Neem Trees](images/v1.2/avatar_rigged_stride_v12.png) |
+| *Authentic Mature Harappan 4-spout pinched terracotta oil lamps suspended by braided cords beneath the Great Bath colonnade beams, igniting automatically at dusk/night with animated wick flicker and warm `~2200 K` firelight over the moonlit pool.* | *GPU hardware-instanced skeletal limb skinning (hip/knee/ankle stride, counter-swinging elbows/arms, flowing *dhoti* hem, idle breathing & 4-beat Zebu gait), solid building colliders for NPCs & player, and top-right Viewport minimap (`[M]` to expand).* |
 
-| **24h `27.32°N` Lunar Night (`19.98 h`) & Terracotta Oil Lamps** | **Bipartite Citadel, Lower Town & Instanced Pipal/Neem Trees** |
+| **Seated Bullock-Cart Driver, Reins & Alpha-Cutout Branching Trees** | **Citadel Gate, Ramp & Bazaar Pedestal Oil Lamps (`20.8 h` Night)** |
 | :---: | :---: |
-| ![Mohenjo-daro at 19.98 h under Full Moon, 3D Starfield & Warm 2200K Terracotta Oil Lamps](images/v1.1/night_1998h_lunar_lamps.png) | ![Western Citadel, Eastern Ramp, Orthogonal Streets & UsdGeomPointInstancer Indigenous Harappan Trees](images/v1.1/citadel_lowertown_trees_v11.png) |
-| *Full `0.00–23.99 h` celestial ephemeris: opposite-phase Full Moon with Maria detail, 3D starfield, silver lunar water reflections, and 8 dusk-activated `~2200 K` terracotta oil-lamp / gateway brazier pools alongside the live `World Model Studio` panel.* | *Low-poly indigenous Pipal (`Ficus religiosa`) & Neem (`Azadirachta indica`) trees with instanced foliage clusters (`972` `UsdGeomPointInstancer` placements) lining avenues, public wells, and courtyards with Jolt road-edge trunk colliders.* |
+| ![Seated Harappan Bullock-Cart Driver Holding Reins Behind Yoked Zebu with Realistic Branching Alpha-Cutout Neem Tree](images/v1.2/cart_driver_alpha_trees_v12.png) | ![Western Citadel Gate Bastions, Ramp Plaza & First Street Illuminated by Physical 4-Spout Pedestal Terracotta Lamps](images/v1.2/citadel_pedestal_lamps_v12.png) |
+| *Turbaned Harappan drivers now pilot all 14 Jolt wheeled carts with wooden goads and taut rope reins to the yoked Zebu, passing multi-tier branching Pipal & Neem trees clothed in `1024×1024` RGBA transparent botanical leaf-sprig cards.* | *Every night glow across Mohenjo-daro radiates 1-to-1 from a physical hanging or brick-pedestal 4-spout Harappan terracotta lamp under the `27.32°N` Full Moon & 3D starfield.* |
 
-| **Hotkey `[4]` Carved Steatite Pashupati Seal Inspector (PT)** | **Dawn Bullock-Cart Logistics & Covered Brick Drains** |
-| :---: | :---: |
-| ![Path-Traced Grazing-Light Inspection of 3.2cm Carved Steatite Pashupati Seal](images/RealityTransformer-Renders/Image7.png) | ![Wheeled Zebu Bullock Carts, Covered Drains & Citizens Approaching Citadel Ramp](images/RealityTransformer-Renders/Image3.png) |
-| *Close-up GLSL 460 compute path-traced inspection (`14.35 h` grazing sunlight) of the `3.2 cm × 3.2 cm × 0.8 cm` carved steatite Pashupati Seal (`2,172` tris + `1024×1024` normal/albedo maps baked from `Shiva_Pashupati.jpg`).* | *Jolt hinge-wheeled zebu bullock carts hauling grain & terracotta jars along `9.0 m` avenues flanked by covered roadside brick drains (with removable gypsum inspection slabs), continuous curb colliders, and pedestrian safety-capsule braking.* |
+---
+
+## What's New in `v1.2` (Pass 1 → Pass 2)
+
+* **Pass 1 — Seated Cart Driver, Alpha-Cutout Trees, Physical Harappan Oil Lamps & Solid Building Colliders (`6d8b5e4`):**
+  * **Seated Bullock-Cart Driver & Reins (`bullock_cart_chassis.usda`, `1,252` tris):** Sculpted draped Harappan driver on the front *ekka* bench holding twin taut rope reins to the Zebu yoke and a wooden driving goad across all 14 Jolt carts.
+  * **Realistic Alpha-Cutout Foliage & Branching Trees (`mat_library.py`, `gen_infra.py`, `usda_io.cpp`, `pbr_preview.{vert,frag}`, `pathtrace.comp`):** Replaced solid icosphere crowns with gnarled multi-tier trunks/branches and `1024×1024` RGBA transparent PNG botanical leaf-sprig cards (`foliage_pipal_cards_albedo.png` heart-shaped *Ficus religiosa* leaves + `foliage_neem_cards_albedo.png` serrated pinnate *Azadirachta indica* fronds) featuring alpha-cutout discard in both `RasterPBR` (with backlit leaf translucency & wind rustle) and `pathtrace.comp` (dappled leaf shadows), instanced via `UsdGeomPointInstancer` (`32`-tri leaf clusters).
+  * **12 Physical Harappan Hanging & Pedestal Terracotta Oil Lamps (`lamp_hanging_harappan.usda`, `lamp_pedestal_harappan.usda`):** Modeled 4-corner pinched-spout terracotta *diya* bowls (suspended from the Great Bath colonnade beams by 3 braided cords + mounted on `1:2:4` brick pedestals at the Citadel Gate bastions, Ramp foot, and First Street crossroads) with day/night animated emissive flame wicks synchronized 1-to-1 with all 12 night light sources.
+  * **Solid Building Colliders for All 220 NPCs & Playable Avatar (`IvcMohenjoDaroEnv::resolve_pedestrian_collisions_2d`):** Shared 2D collision solver covering all 33 Lower-Town residential blocks, all 14 Citadel houses, Granary, Assembly Hall, Great Bath sunken tank & outer precinct walls (leaving twin South entry portals open), Citadel revetment walls (leaving the Eastern Ramp open), lamp pedestals, and all roadside/landmark trees.
+* **Pass 2 — GPU Skeletal Rigging & Top-Right Viewport Minimap / `[M]` City Map Overlay:**
+  * **Hardware-Instanced GPU Skeletal Limb Skinning (`pbr_preview.vert`, `Entity.h`, `RasterInstanceGPU` SSBO binding 5):** Smooth multi-joint skeletal articulation on canonical rest-pose Blender rigs for the **Playable Harappan Avatar (`[5]`)**, all **220 citizens**, and all **14 yoked Zebu pairs** — full hip/knee/ankle stride, flowing *dhoti* hem blend, counter-swinging arms & elbows, `Shift`-jog lean, idle chest breathing, and 4-beat diagonal quadruped Zebu walking at zero extra draw calls.
+  * **Top-Right Viewport Minimap & `[M]` Expandable Full-City Map (`MohenjoDaroMapOverlay.{h,cpp}`):** Floating top-right HUD minimap inside the 3D Viewport (auto-hidden in Path-Traced Photomodes `[3]`/`[4]`) tracking live Avatar/Camera arrow + FOV cone, 14 bullock carts, 220 citizens, trees, and lit night lamps; pressing **`[M]`** (or clicking the minimap) opens the full labeled Mohenjo-daro city map with a prominent **`X` Close** button (`M` / `Esc` also closes) and click-to-fast-travel landmark pins in Avatar mode.
 
 ---
 
@@ -73,7 +81,8 @@ Or directly inside **WSL2 Ubuntu**:
 * **`2`** — **First Street Citizen Walk (`RasterPBR`):** Ground-clamped eye-level (`1.72 m`) spectator walk along covered roadside brick drains and passing zebu bullock carts.
 * **`3`** — **Great Bath Compute Path-Traced Photomode (`PathTraced`):** Locks camera and pauses dynamic agents for progressive 7-bounce GLSL 460 path tracing + A-Trous denoising over the translucent turquoise tank (`10.65 h`).
 * **`4`** — **Pashupati Steatite Seal Inspector (`PathTraced`):** Macro grazing-sunlight (`14.35 h`) path-traced relic view of the `3.2 cm × 3.2 cm × 0.8 cm` carved steatite seal.
-* **`5`** — **Playable Harappan Avatar Mode (`RasterPBR`):** Spawn as a **Priest-King Elder**, **Harappan Merchant**, or **Indus Artisan** (`WASD` walk, `Left Shift` jog, `RMB` / `Q`/`E` orbit, scroll zoom, **`[V]`** toggle **3rd-Person Orbit ↔ 1st-Person Eye**). Carts brake and citizens yield as you roam Mohenjo-daro.
+* **`5`** — **Playable Harappan Avatar Mode (`RasterPBR`):** Spawn as a **Priest-King Elder**, **Harappan Merchant**, or **Indus Artisan** with GPU skeletal walk/jog/idle animation (`WASD` walk, `Left Shift` jog, `RMB` / `Q`/`E` orbit, scroll zoom, **`[V]`** toggle **3rd-Person Orbit ↔ 1st-Person Eye**). Carts brake, citizens yield, and all buildings have solid colliders.
+* **`M`** — **Expand / Close Mohenjo-daro City Map:** Toggles the full labeled Mohenjo-daro map overlay from the compact top-right Viewport minimap (click **`X`**, press **`M`**, or press **`Esc`** to close; click landmark pins in Avatar mode to fast-travel).
 * **`P` / `N`** — **World Model Studio Playback:** Pause/Resume (`P`) and Single-Frame Step (`N`) the live Jolt Physics + ONNX Policy & Dynamics World Model directly from the docked **`World Model Studio`** panel.
 * **Docked Panel (`Mohenjo-daro Simulation & Solar Ephemeris (27.3N)`):** Scrub **Solar Hour (`0.00 – 23.99 h`)** through day, golden-hour dusk, and full-moon lantern-lit night, toggle **Auto-Advance Daily Cycle**, switch Avatar archetypes, or fast-travel (`First St`, `Citadel Ramp`, `Great Bath`).
 
