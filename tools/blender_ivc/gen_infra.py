@@ -234,6 +234,196 @@ def _build_citadel_granary_hall(mats: dict, export_usda, win_root: str) -> dict:
     )
 
 
+def _add_tapered_limb(
+    bm,
+    p0: tuple[float, float, float],
+    p1: tuple[float, float, float],
+    r0: float,
+    r1: float,
+    segs: int = 7,
+) -> None:
+    """Add a smooth low-poly tapered branch/trunk cylinder between 3D points p0 and p1."""
+    import math
+    from mathutils import Vector
+
+    v0 = Vector(p0)
+    v1 = Vector(p1)
+    axis = v1 - v0
+    if axis.length < 1e-4:
+        return
+    z_dir = axis.normalized()
+    ref = Vector((0.0, 0.0, 1.0)) if abs(z_dir.z) < 0.92 else Vector((1.0, 0.0, 0.0))
+    t1 = z_dir.cross(ref).normalized()
+    t2 = z_dir.cross(t1).normalized()
+
+    ring0, ring1 = [], []
+    for i in range(segs):
+        a = (2.0 * math.pi * i) / segs
+        offset_dir = t1 * math.cos(a) + t2 * math.sin(a)
+        ring0.append(bm.verts.new(tuple(v0 + offset_dir * r0)))
+        ring1.append(bm.verts.new(tuple(v1 + offset_dir * r1)))
+    for i in range(segs):
+        ni = (i + 1) % segs
+        f = bm.faces.new((ring0[i], ring0[ni], ring1[ni], ring1[i]))
+        f.smooth = True
+
+
+def _add_canopy_lobe(
+    bm,
+    center: tuple[float, float, float],
+    radii: tuple[float, float, float],
+    subdivisions: int = 2,
+    seed_offset: float = 0.0,
+) -> None:
+    """Add a low-poly organic icosphere leaf-crown cluster (subdivisions=2 -> 80 tris)."""
+    import math
+    import bmesh
+    from mathutils import Matrix, Vector
+
+    res = bmesh.ops.create_icosphere(bm, subdivisions=subdivisions, radius=1.0, matrix=Matrix.Identity(4))
+    cx, cy, cz = center
+    rx, ry, rz = radii
+    for v in res["verts"]:
+        p = v.co
+        # OrganicHarappan foliage silhouette perturbation
+        flutter = 1.0 + 0.14 * math.sin(p.x * 3.7 + seed_offset) * math.cos(p.y * 4.1 - seed_offset)
+        v.co = Vector((cx + p.x * rx * flutter, cy + p.y * ry * flutter, cz + p.z * rz * (0.88 + 0.12 * flutter)))
+        for f in v.link_faces:
+            f.smooth = True
+
+
+def _build_tree_leaf_cluster_harappan(mats: dict, export_usda, win_root: str) -> dict:
+    """Canonical ~80-tri Harappan foliage leaf cluster prototype for UsdGeomPointInstancer."""
+    import bmesh
+
+    export_usda.clear_scene_meshes_and_unused()
+    col = bpy.context.scene.collection
+    bm = bmesh.new()
+    _add_canopy_lobe(bm, (0.0, 0.0, 0.0), (1.05, 1.00, 0.72), subdivisions=2, seed_offset=1.3)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new("Harappan_LeafCluster")
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(mats["Foliage_Harappan_Canopy"])
+    obj = bpy.data.objects.new("Harappan_LeafCluster", me)
+    col.objects.link(obj)
+    return export_usda.export_kit_usda(
+        [obj],
+        os.path.join(win_root, "assets", "ivc", "kits_usda", "tree_leaf_cluster_harappan.usda"),
+        max_tris_budget=180,
+        uv_cube_size_m=1.2,
+        add_static_collider=False,
+    )
+
+
+def _build_tree_pipal_harappan(mats: dict, export_usda, win_root: str) -> dict:
+    """Sacred Harappan Pipal (Ficus religiosa, attested on Mohenjo-daro seals & painted pottery, < 1,200 tris)."""
+    import bmesh
+
+    export_usda.clear_scene_meshes_and_unused()
+    col = bpy.context.scene.collection
+
+    bm_bark = bmesh.new()
+    # Fluted buttressed Pipal trunk + 5 wide-spreading primary boughs
+    _add_tapered_limb(bm_bark, (0.0, 0.0, 0.0), (0.05, 0.02, 1.55), 0.46, 0.34, segs=8)
+    _add_tapered_limb(bm_bark, (0.05, 0.02, 1.50), (0.02, -0.04, 2.85), 0.34, 0.24, segs=7)
+    boughs = [
+        ((0.04, 0.0, 2.45), ( 1.45,  0.55, 3.85), ( 2.25,  0.95, 4.55)),
+        ((0.04, 0.0, 2.55), (-1.40,  0.75, 3.95), (-2.15,  1.15, 4.65)),
+        ((0.02, 0.0, 2.50), (-0.55, -1.50, 3.80), (-0.95, -2.25, 4.50)),
+        ((0.02, 0.0, 2.60), ( 1.15, -1.10, 4.00), ( 1.85, -1.75, 4.70)),
+        ((0.02, -0.04, 2.80), (0.10,  0.15, 4.65), (0.15,  0.25, 5.35)),
+    ]
+    for p0, p1, p2 in boughs:
+        _add_tapered_limb(bm_bark, p0, p1, 0.20, 0.12, segs=6)
+        _add_tapered_limb(bm_bark, p1, p2, 0.12, 0.06, segs=5)
+
+    bmesh.ops.recalc_face_normals(bm_bark, faces=bm_bark.faces)
+    me_bark = bpy.data.meshes.new("TreePipal_Trunk")
+    bm_bark.to_mesh(me_bark)
+    bm_bark.free()
+    me_bark.materials.append(mats["Bark_Harappan_Tree"])
+    obj_bark = bpy.data.objects.new("TreePipal_Trunk", me_bark)
+    col.objects.link(obj_bark)
+
+    bm_leaf = bmesh.new()
+    canopy_lobes = [
+        (( 0.05,  0.10, 5.55), (1.85, 1.75, 1.15), 0.4),
+        (( 2.10,  0.90, 4.75), (1.55, 1.45, 0.95), 1.1),
+        ((-2.00,  1.05, 4.80), (1.60, 1.40, 0.95), 2.2),
+        ((-0.90, -2.05, 4.65), (1.50, 1.45, 0.92), 3.3),
+        (( 1.75, -1.60, 4.85), (1.45, 1.40, 0.90), 4.4),
+        (( 0.20,  1.65, 5.10), (1.35, 1.25, 0.85), 5.5),
+    ]
+    for c_pt, c_rad, s_off in canopy_lobes:
+        _add_canopy_lobe(bm_leaf, c_pt, c_rad, subdivisions=2, seed_offset=s_off)
+    bmesh.ops.recalc_face_normals(bm_leaf, faces=bm_leaf.faces)
+    me_leaf = bpy.data.meshes.new("TreePipal_Canopy")
+    bm_leaf.to_mesh(me_leaf)
+    bm_leaf.free()
+    me_leaf.materials.append(mats["Foliage_Harappan_Canopy"])
+    obj_leaf = bpy.data.objects.new("TreePipal_Canopy", me_leaf)
+    col.objects.link(obj_leaf)
+
+    return export_usda.export_kit_usda(
+        [obj_bark, obj_leaf],
+        os.path.join(win_root, "assets", "ivc", "kits_usda", "tree_pipal_harappan.usda"),
+        max_tris_budget=1200,
+        uv_cube_size_m=1.1,
+        add_static_collider=False,
+    )
+
+
+def _build_tree_neem_harappan(mats: dict, export_usda, win_root: str) -> dict:
+    """Indigenous Sindh Neem / Acacia shade tree (< 1,100 tris) for streets, public wells & house courtyards."""
+    import bmesh
+
+    export_usda.clear_scene_meshes_and_unused()
+    col = bpy.context.scene.collection
+
+    bm_bark = bmesh.new()
+    _add_tapered_limb(bm_bark, (0.0, 0.0, 0.0), (-0.04, 0.03, 2.20), 0.30, 0.21, segs=7)
+    branches = [
+        ((-0.04, 0.03, 2.10), ( 0.95,  0.65, 3.55)),
+        ((-0.04, 0.03, 2.15), (-1.05,  0.50, 3.65)),
+        ((-0.04, 0.03, 2.10), ( 0.15, -1.10, 3.50)),
+        ((-0.04, 0.03, 2.20), ( 0.05,  0.10, 4.25)),
+    ]
+    for p0, p1 in branches:
+        _add_tapered_limb(bm_bark, p0, p1, 0.16, 0.07, segs=6)
+    bmesh.ops.recalc_face_normals(bm_bark, faces=bm_bark.faces)
+    me_bark = bpy.data.meshes.new("TreeNeem_Trunk")
+    bm_bark.to_mesh(me_bark)
+    bm_bark.free()
+    me_bark.materials.append(mats["Bark_Harappan_Tree"])
+    obj_bark = bpy.data.objects.new("TreeNeem_Trunk", me_bark)
+    col.objects.link(obj_bark)
+
+    bm_leaf = bmesh.new()
+    for c_pt, c_rad, s_off in [
+        (( 0.05,  0.08, 4.55), (1.45, 1.40, 0.95), 0.7),
+        (( 1.05,  0.72, 3.75), (1.20, 1.15, 0.80), 1.9),
+        ((-1.12,  0.55, 3.85), (1.25, 1.15, 0.82), 3.1),
+        (( 0.18, -1.18, 3.70), (1.20, 1.15, 0.78), 4.3),
+    ]:
+        _add_canopy_lobe(bm_leaf, c_pt, c_rad, subdivisions=2, seed_offset=s_off)
+    bmesh.ops.recalc_face_normals(bm_leaf, faces=bm_leaf.faces)
+    me_leaf = bpy.data.meshes.new("TreeNeem_Canopy")
+    bm_leaf.to_mesh(me_leaf)
+    bm_leaf.free()
+    me_leaf.materials.append(mats["Foliage_Harappan_Canopy"])
+    obj_leaf = bpy.data.objects.new("TreeNeem_Canopy", me_leaf)
+    col.objects.link(obj_leaf)
+
+    return export_usda.export_kit_usda(
+        [obj_bark, obj_leaf],
+        os.path.join(win_root, "assets", "ivc", "kits_usda", "tree_neem_harappan.usda"),
+        max_tris_budget=1100,
+        uv_cube_size_m=1.0,
+        add_static_collider=False,
+    )
+
+
 def build_all_infra(win_root: str) -> dict:
     tools_dir = os.path.join(win_root, "tools", "blender_ivc")
     if tools_dir not in sys.path:
@@ -252,4 +442,7 @@ def build_all_infra(win_root: str) -> dict:
         "citadel_wall_battered": _build_citadel_wall_battered(mats, export_usda, win_root),
         "citadel_bastion_tower": _build_citadel_bastion_tower(mats, export_usda, win_root),
         "citadel_granary_hall": _build_citadel_granary_hall(mats, export_usda, win_root),
+        "tree_leaf_cluster_harappan": _build_tree_leaf_cluster_harappan(mats, export_usda, win_root),
+        "tree_pipal_harappan": _build_tree_pipal_harappan(mats, export_usda, win_root),
+        "tree_neem_harappan": _build_tree_neem_harappan(mats, export_usda, win_root),
     }

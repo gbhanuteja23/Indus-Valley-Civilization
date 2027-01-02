@@ -135,81 +135,500 @@ def _build_bullock_cart_wheel(mats: dict, export_usda, win_root: str) -> dict:
     )
 
 
+def _apply_smooth_catmull_clark(objs: list[bpy.types.Object], levels: int = 1) -> None:
+    """Apply Catmull-Clark organic subdivision and smooth vertex normals to eliminate blocky silhouettes."""
+    if bpy.context.active_object and bpy.context.active_object.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    for obj in objs:
+        if obj is None or obj.type != "MESH":
+            continue
+        if levels > 0:
+            mod = obj.modifiers.new(name="SmoothSubd", type="SUBSURF")
+            mod.subdivision_type = "CATMULL_CLARK"
+            mod.levels = levels
+            mod.render_levels = levels
+            bpy.ops.object.select_all(action="DESELECT")
+            obj.select_set(True)
+            bpy.context.view_layer.objects.active = obj
+            bpy.ops.object.modifier_apply(modifier=mod.name)
+        for poly in obj.data.polygons:
+            poly.use_smooth = True
+
+
+def _add_lofted_tube(
+    bm: bmesh.types.BMesh,
+    sections: list[tuple[tuple[float, float, float], tuple[float, float]]],
+    segs: int = 10,
+    cap_bottom: bool = True,
+    cap_top: bool = True,
+) -> None:
+    """Build a smooth anatomical/draped lofted elliptical tube along [(center_xyz, (rx, ry)), ...]."""
+    rings = []
+    for (cx, cy, cz), (rx, ry) in sections:
+        ring = []
+        for i in range(segs):
+            a = (2.0 * math.pi * i) / segs
+            ring.append(bm.verts.new((cx + rx * math.cos(a), cy + ry * math.sin(a), cz)))
+        rings.append(ring)
+
+    for r_idx in range(len(rings) - 1):
+        r0 = rings[r_idx]
+        r1 = rings[r_idx + 1]
+        for i in range(segs):
+            ni = (i + 1) % segs
+            f = bm.faces.new((r0[i], r0[ni], r1[ni], r1[i]))
+            f.smooth = True
+
+    if cap_bottom and rings:
+        cb = bm.verts.new(sections[0][0])
+        for i in range(segs):
+            ni = (i + 1) % segs
+            f = bm.faces.new((cb, rings[0][ni], rings[0][i]))
+            f.smooth = True
+    if cap_top and rings:
+        ct = bm.verts.new(sections[-1][0])
+        for i in range(segs):
+            ni = (i + 1) % segs
+            f = bm.faces.new((ct, rings[-1][i], rings[-1][ni]))
+            f.smooth = True
+
+
+def _add_lofted_curve_3d(
+    bm: bmesh.types.BMesh,
+    spine_pts_and_radii: list[tuple[tuple[float, float, float], tuple[float, float]]],
+    segs: int = 10,
+) -> None:
+    """Loft a smooth 3D anatomical tube along an arbitrary 3D spine [(pt_xyz, (r_horiz, r_vert)), ...]."""
+    from mathutils import Vector
+
+    rings = []
+    n_pts = len(spine_pts_and_radii)
+    for idx, (pt, (rh, rv)) in enumerate(spine_pts_and_radii):
+        p_cur = Vector(pt)
+        p_prev = Vector(spine_pts_and_radii[max(0, idx - 1)][0])
+        p_next = Vector(spine_pts_and_radii[min(n_pts - 1, idx + 1)][0])
+        tangent = p_next - p_prev
+        if tangent.length < 1e-5:
+            tangent = Vector((0.0, 1.0, 0.0))
+        else:
+            tangent.normalize()
+        up_ref = Vector((0.0, 0.0, 1.0)) if abs(tangent.z) < 0.92 else Vector((0.0, 1.0, 0.0))
+        side = tangent.cross(up_ref).normalized()
+        up_ortho = side.cross(tangent).normalized()
+
+        ring = []
+        for i in range(segs):
+            a = (2.0 * math.pi * i) / segs
+            pos = p_cur + side * (rh * math.cos(a)) + up_ortho * (rv * math.sin(a))
+            ring.append(bm.verts.new((pos.x, pos.y, pos.z)))
+        rings.append(ring)
+
+    for r_idx in range(len(rings) - 1):
+        r0, r1 = rings[r_idx], rings[r_idx + 1]
+        for i in range(segs):
+            ni = (i + 1) % segs
+            f = bm.faces.new((r0[i], r0[ni], r1[ni], r1[i]))
+            f.smooth = True
+
+    if rings:
+        c0 = bm.verts.new(spine_pts_and_radii[0][0])
+        c1 = bm.verts.new(spine_pts_and_radii[-1][0])
+        for i in range(segs):
+            ni = (i + 1) % segs
+            f0 = bm.faces.new((c0, rings[0][ni], rings[0][i]))
+            f1 = bm.faces.new((c1, rings[-1][i], rings[-1][ni]))
+            f0.smooth = True
+            f1.smooth = True
+
+
 def _build_zebu_proxy(mats: dict, export_usda, win_root: str) -> dict:
-    """Yoked pair of humped Bos indicus bullocks centered at (0, 0, 0) with feet at Z = 0."""
+    """Seamless sculpted yoked pair of humped Bos indicus bullocks centered at (0, 0, 0) with feet at Z = 0."""
     from gen_great_bath import MeshAcc
 
     export_usda.clear_scene_meshes_and_unused()
     col = bpy.context.scene.collection
-    hide = MeshAcc("ZebuPair_Body", mats["Gypsum_Mortar"])
-    horns = MeshAcc("ZebuPair_HornsHooves", mats["Bitumen_Seal"])
+
+    bm_hide = bmesh.new()
+    bm_horns = bmesh.new()
     yoke = MeshAcc("ZebuPair_Yoke", mats["Teak_Timber"])
 
     for sx in (-0.56, +0.56):
-        # Barrel torso + characteristic Harappan Bos indicus thoracic shoulder hump + dewlap
-        hide.add_box(sx, 0.0, 0.96, 0.52, 1.48, 0.56, batter_top=0.90)
-        hide.add_box(sx, +0.46, 1.36, 0.30, 0.38, 0.32, batter_top=0.65)  # Zebu shoulder hump!
-        hide.add_box(sx, +0.62, 0.78, 0.14, 0.44, 0.34, batter_top=1.10)  # Hanging dewlap
-        # Neck & head (+Y forward)
-        hide.add_box(sx, +0.86, 1.10, 0.30, 0.40, 0.36, batter_top=0.82)
-        hide.add_box(sx, +1.12, 1.06, 0.26, 0.36, 0.30, batter_top=0.75)
-        # Sweeping upward lyre horns
+        # 1. Continuous lofted Bos indicus rump -> barrel ribcage -> chest -> neck -> skull -> tapered muzzle (+Y)
+        _add_lofted_curve_3d(
+            bm_hide,
+            [
+                ((sx, -0.76, 0.96), (0.16, 0.18)),
+                ((sx, -0.52, 1.00), (0.25, 0.27)),
+                ((sx,  0.00, 0.98), (0.28, 0.30)),
+                ((sx, +0.48, 1.00), (0.26, 0.31)),
+                ((sx, +0.82, 1.10), (0.17, 0.22)),
+                ((sx, +1.08, 1.12), (0.14, 0.17)),
+                ((sx, +1.28, 1.01), (0.10, 0.11)),
+                ((sx, +1.39, 0.95), (0.075, 0.08)),
+            ],
+            segs=10,
+        )
+        # 2. Prominent sculpted Harappan Zebu thoracic hump & hanging throat dewlap
+        _add_lofted_tube(
+            bm_hide,
+            [
+                ((sx, +0.44, 1.16), (0.19, 0.24)),
+                ((sx, +0.46, 1.38), (0.16, 0.21)),
+                ((sx, +0.45, 1.52), (0.10, 0.14)),
+            ],
+            segs=10,
+        )
+        _add_lofted_curve_3d(
+            bm_hide,
+            [
+                ((sx, +0.50, 0.84), (0.06, 0.15)),
+                ((sx, +0.76, 0.74), (0.055, 0.17)),
+                ((sx, +1.02, 0.88), (0.045, 0.12)),
+            ],
+            segs=8,
+        )
+        # 3. Seamless sweeping curved lyre horns
         for hs in (-1.0, +1.0):
-            horns.add_box(sx + hs * 0.18, +1.12, 1.30, 0.08, 0.08, 0.28, batter_top=0.55)
-            horns.add_box(sx + hs * 0.24, +1.16, 1.48, 0.06, 0.07, 0.22, batter_top=0.40)
-        # Four legs + dark hooves
-        for lx in (-0.17, +0.17):
-            for ly in (-0.52, +0.52):
-                hide.add_box(sx + lx, ly, 0.38, 0.11, 0.12, 0.68, batter_top=1.15)
-                horns.add_box(sx + lx, ly, 0.04, 0.11, 0.13, 0.08)
+            _add_lofted_curve_3d(
+                bm_horns,
+                [
+                    ((sx + hs * 0.10, +1.07, 1.18), (0.042, 0.042)),
+                    ((sx + hs * 0.20, +1.10, 1.34), (0.034, 0.034)),
+                    ((sx + hs * 0.26, +1.14, 1.51), (0.024, 0.024)),
+                    ((sx + hs * 0.21, +1.18, 1.66), (0.012, 0.012)),
+                ],
+                segs=7,
+            )
+        # 4. Seamless jointed legs + dark cloven hooves (rooted solidly inside torso!)
+        for lx in (-0.165, +0.165):
+            for ly, stride in ((-0.52, -0.03), (+0.50, +0.03)):
+                _add_lofted_tube(
+                    bm_hide,
+                    [
+                        ((sx + lx * 0.90, ly, 0.84), (0.085, 0.10)),
+                        ((sx + lx, ly + stride * 0.5, 0.46), (0.055, 0.062)),
+                        ((sx + lx, ly + stride, 0.08), (0.044, 0.050)),
+                    ],
+                    segs=8,
+                )
+                _add_lofted_tube(
+                    bm_horns,
+                    [
+                        ((sx + lx, ly + stride + 0.01, 0.00), (0.052, 0.062)),
+                        ((sx + lx, ly + stride, 0.09), (0.046, 0.052)),
+                    ],
+                    segs=8,
+                )
 
-    # Transverse wooden neck yoke joining both bullocks
-    yoke.add_box(0.0, +0.72, 1.26, 1.62, 0.11, 0.10)
+    bmesh.ops.recalc_face_normals(bm_hide, faces=bm_hide.faces)
+    me_hide = bpy.data.meshes.new("ZebuPair_Body")
+    bm_hide.to_mesh(me_hide)
+    bm_hide.free()
+    me_hide.materials.append(mats["Gypsum_Mortar"])
+    obj_hide = bpy.data.objects.new("ZebuPair_Body", me_hide)
+    col.objects.link(obj_hide)
 
-    objs = [o for o in [hide.finish(col), horns.finish(col), yoke.finish(col)] if o]
+    bmesh.ops.recalc_face_normals(bm_horns, faces=bm_horns.faces)
+    me_horns = bpy.data.meshes.new("ZebuPair_HornsHooves")
+    bm_horns.to_mesh(me_horns)
+    bm_horns.free()
+    me_horns.materials.append(mats["Bitumen_Seal"])
+    obj_horns = bpy.data.objects.new("ZebuPair_HornsHooves", me_horns)
+    col.objects.link(obj_horns)
+
+    yoke.add_beveled_box(0.0, +0.72, 1.27, 1.66, 0.12, 0.10, bevel_m=0.018)
+    obj_yoke = yoke.finish(col)
+
+    objs = [o for o in [obj_hide, obj_horns, obj_yoke] if o]
+    _apply_smooth_catmull_clark(objs, levels=0)
     return export_usda.export_kit_usda(
         objs,
         os.path.join(win_root, "assets", "ivc", "kits_usda", "zebu_proxy.usda"),
-        max_tris_budget=1500,
+        max_tris_budget=2800,
         uv_cube_size_m=0.8,
         add_static_collider=False,
     )
 
 
-def _build_citizen_harappan(mats: dict, export_usda, win_root: str) -> dict:
-    """Low-poly Harappan citizen (< 800 tris, height 1.68 m, feet at Z = 0) for 220+ crowd instancing."""
-    from gen_great_bath import MeshAcc
-
+def _build_draped_harappan_humanoid(
+    archetype_key: str,
+    usda_filename: str,
+    primary_cloth_mat,
+    secondary_cloth_mat,
+    skin_mat,
+    hair_mat,
+    export_usda,
+    win_root: str,
+    has_priest_shawl: bool = False,
+    has_turban: bool = False,
+    has_shoulder_pot: bool = False,
+    pottery_mat=None,
+) -> dict:
+    """Build a smooth, proportioned, organically draped Harappan citizen (~1,350-1,850 tris, feet at Z=0)."""
     export_usda.clear_scene_meshes_and_unused()
     col = bpy.context.scene.collection
-    skin = MeshAcc("Citizen_Skin", mats["Terracotta_Pottery"])
-    garment = MeshAcc("Citizen_Garment", mats["Gypsum_Mortar"])
-    hair = MeshAcc("Citizen_Hair", mats["Bitumen_Seal"])
 
-    # Lower draped cotton dhoti + feet
-    skin.add_box(-0.10, 0.0, 0.16, 0.11, 0.16, 0.32)
-    skin.add_box(+0.10, 0.0, 0.16, 0.11, 0.16, 0.32)
-    garment.add_box(0.0, 0.0, 0.58, 0.36, 0.24, 0.56, batter_top=0.92)
-    # Torso & diagonal left-shoulder Harappan shawl
-    skin.add_box(0.0, 0.0, 1.12, 0.38, 0.22, 0.52, batter_top=1.08)
-    garment.add_box(-0.05, 0.0, 1.13, 0.30, 0.24, 0.50)
-    # Arms
-    skin.add_box(-0.25, 0.0, 1.06, 0.10, 0.11, 0.52)
-    skin.add_box(+0.25, 0.0, 1.06, 0.10, 0.11, 0.52)
-    # Head + Harappan headband & tied bun at nape
-    skin.add_box(0.0, 0.0, 1.50, 0.19, 0.20, 0.22, batter_top=0.92)
-    hair.add_box(0.0, -0.02, 1.59, 0.20, 0.21, 0.10)
-    hair.add_box(0.0, -0.11, 1.50, 0.11, 0.08, 0.10)
-    garment.add_box(0.0, 0.0, 1.55, 0.205, 0.215, 0.03)  # Fillet headband
+    bm_skin = bmesh.new()
+    bm_cloth1 = bmesh.new()
+    bm_cloth2 = bmesh.new()
+    bm_hair = bmesh.new()
 
-    objs = [o for o in [skin.finish(col), garment.finish(col), hair.finish(col)] if o]
+    # 1. Natural walking-stance calves, ankles & sandals/feet (Z: 0.00 .. 0.48 m)
+    for sx, stride_y in ((-0.095, +0.045), (+0.095, -0.045)):
+        _add_lofted_tube(
+            bm_skin,
+            [
+                ((sx, stride_y + 0.03, 0.00), (0.052, 0.095)),
+                ((sx, stride_y + 0.01, 0.07), (0.046, 0.062)),
+                ((sx, stride_y * 0.6, 0.28), (0.058, 0.062)),
+                ((sx, 0.0, 0.50), (0.068, 0.072)),
+            ],
+            segs=8,
+        )
+
+    # 2. Pleated Harappan lower cotton dhoti / lungi wrap (Z: 0.34 .. 0.96 m)
+    _add_lofted_tube(
+        bm_cloth2,
+        [
+            ((0.0, 0.00, 0.34), (0.185, 0.145)),
+            ((0.0, 0.01, 0.56), (0.195, 0.150)),
+            ((0.0, 0.00, 0.78), (0.178, 0.135)),
+            ((0.0, 0.00, 0.96), (0.168, 0.125)),
+        ],
+        segs=12,
+    )
+
+    # 3. Proportioned upper torso, shoulders & neck (Z: 0.94 .. 1.44 m)
+    if has_turban:
+        # Merchant full-draped ochre tunic upper body + rolled waist sash
+        _add_lofted_tube(
+            bm_cloth1,
+            [
+                ((0.0, 0.0, 0.88), (0.182, 0.138)),
+                ((0.0, 0.0, 1.08), (0.190, 0.132)),
+                ((0.0, 0.0, 1.30), (0.215, 0.138)),
+                ((0.0, 0.0, 1.38), (0.145, 0.105)),
+            ],
+            segs=12,
+        )
+    else:
+        _add_lofted_tube(
+            bm_skin,
+            [
+                ((0.0, 0.0, 0.94), (0.162, 0.118)),
+                ((0.0, 0.0, 1.14), (0.178, 0.124)),
+                ((0.0, 0.0, 1.31), (0.205, 0.130)),
+                ((0.0, 0.0, 1.38), (0.075, 0.075)),
+            ],
+            segs=10,
+        )
+
+    if has_priest_shawl:
+        # Iconic Mohenjo-daro Priest-King left-shoulder madder-red trefoil shawl draped diagonally across chest!
+        _add_lofted_tube(
+            bm_cloth1,
+            [
+                ((-0.03, 0.0, 0.72), (0.192, 0.148)),
+                ((-0.04, 0.0, 0.98), (0.198, 0.145)),
+                ((-0.05, 0.0, 1.20), (0.205, 0.144)),
+                ((-0.09, 0.0, 1.35), (0.145, 0.130)),
+            ],
+            segs=12,
+        )
+    elif not has_turban:
+        # Artisan diagonal cotton waist sash & chest cord
+        _add_lofted_tube(
+            bm_cloth1,
+            [
+                ((0.0, 0.0, 0.88), (0.184, 0.140)),
+                ((0.0, 0.0, 0.99), (0.180, 0.136)),
+            ],
+            segs=12,
+        )
+
+    # 4. Smooth tapered arms & hands in natural counter-swing walking pose
+    for sx, arm_swing in ((-0.235, -0.05), (+0.235, +0.05)):
+        top_mat_bm = bm_cloth1 if (has_turban or (has_priest_shawl and sx < 0)) else bm_skin
+        _add_lofted_tube(
+            top_mat_bm,
+            [
+                ((sx * 0.92, 0.0, 1.31), (0.062, 0.062)),
+                ((sx, arm_swing * 0.5, 1.12), (0.050, 0.052)),
+            ],
+            segs=8,
+        )
+        _add_lofted_tube(
+            bm_skin,
+            [
+                ((sx, arm_swing * 0.5, 1.13), (0.048, 0.050)),
+                ((sx * 0.98, arm_swing, 0.92), (0.040, 0.044)),
+                ((sx * 0.96, arm_swing * 1.2, 0.83), (0.036, 0.048)),
+            ],
+            segs=8,
+        )
+
+    # 5. Sculpted head, neck, Harappan hair bun / beard / rolled merchant turban & fillet headband
+    _add_lofted_tube(
+        bm_skin,
+        [
+            ((0.0, 0.00, 1.36), (0.058, 0.058)),
+            ((0.0, 0.01, 1.45), (0.088, 0.098)),
+            ((0.0, 0.01, 1.55), (0.096, 0.106)),
+            ((0.0, 0.00, 1.64), (0.078, 0.088)),
+        ],
+        segs=10,
+    )
+
+    if has_turban:
+        _add_lofted_tube(
+            bm_cloth1,
+            [
+                ((0.0, -0.01, 1.56), (0.112, 0.120)),
+                ((0.0, -0.01, 1.63), (0.118, 0.126)),
+                ((0.0, -0.02, 1.69), (0.086, 0.095)),
+            ],
+            segs=10,
+        )
+    else:
+        # Classic Harappan parted hair cap + tied bun at nape + fillet headband (Priest-King style)
+        _add_lofted_tube(
+            bm_hair,
+            [
+                ((0.0, -0.015, 1.55), (0.100, 0.110)),
+                ((0.0, -0.020, 1.62), (0.098, 0.108)),
+                ((0.0, -0.020, 1.67), (0.068, 0.076)),
+            ],
+            segs=10,
+        )
+        _add_lofted_tube(
+            bm_hair,
+            [
+                ((0.0, -0.115, 1.49), (0.052, 0.045)),
+                ((0.0, -0.130, 1.53), (0.056, 0.050)),
+                ((0.0, -0.115, 1.57), (0.042, 0.038)),
+            ],
+            segs=8,
+        )
+        if has_priest_shawl:
+            # Trimmed Priest-King beard & white fillet headband
+            _add_lofted_tube(
+                bm_hair,
+                [
+                    ((0.0, +0.065, 1.41), (0.048, 0.036)),
+                    ((0.0, +0.072, 1.47), (0.066, 0.046)),
+                ],
+                segs=8,
+            )
+            _add_lofted_tube(
+                bm_cloth2,
+                [
+                    ((0.0, -0.01, 1.575), (0.104, 0.113)),
+                    ((0.0, -0.01, 1.600), (0.104, 0.113)),
+                ],
+                segs=10,
+                cap_bottom=False,
+                cap_top=False,
+            )
+
+    objs = []
+    for name_suffix, bm_part, mat_part in [
+        ("Skin", bm_skin, skin_mat),
+        ("PrimaryCloth", bm_cloth1, primary_cloth_mat),
+        ("SecondaryCloth", bm_cloth2, secondary_cloth_mat),
+        ("Hair", bm_hair, hair_mat),
+    ]:
+        if len(bm_part.faces) == 0:
+            bm_part.free()
+            continue
+        bmesh.ops.recalc_face_normals(bm_part, faces=bm_part.faces)
+        me = bpy.data.meshes.new(f"{archetype_key}_{name_suffix}")
+        bm_part.to_mesh(me)
+        bm_part.free()
+        me.materials.append(mat_part)
+        obj = bpy.data.objects.new(f"{archetype_key}_{name_suffix}", me)
+        col.objects.link(obj)
+        objs.append(obj)
+
+    if has_shoulder_pot and pottery_mat is not None:
+        bm_pot = bmesh.new()
+        _add_lofted_tube(
+            bm_pot,
+            [
+                ((+0.20, +0.10, 0.94), (0.06, 0.06)),
+                ((+0.20, +0.10, 1.04), (0.12, 0.12)),
+                ((+0.20, +0.10, 1.14), (0.09, 0.09)),
+                ((+0.20, +0.10, 1.19), (0.10, 0.10)),
+            ],
+            segs=10,
+        )
+        bmesh.ops.recalc_face_normals(bm_pot, faces=bm_pot.faces)
+        me_pot = bpy.data.meshes.new(f"{archetype_key}_Vessel")
+        bm_pot.to_mesh(me_pot)
+        bm_pot.free()
+        me_pot.materials.append(pottery_mat)
+        obj_pot = bpy.data.objects.new(f"{archetype_key}_Vessel", me_pot)
+        col.objects.link(obj_pot)
+        objs.append(obj_pot)
+
+    _apply_smooth_catmull_clark(objs, levels=0)
     return export_usda.export_kit_usda(
         objs,
-        os.path.join(win_root, "assets", "ivc", "kits_usda", "citizen_harappan.usda"),
-        max_tris_budget=800,
-        uv_cube_size_m=0.5,
+        os.path.join(win_root, "assets", "ivc", "kits_usda", usda_filename),
+        max_tris_budget=2600,
+        uv_cube_size_m=0.55,
         add_static_collider=False,
     )
+
+
+def _build_all_citizens(mats: dict, export_usda, win_root: str) -> dict:
+    """Export 3 smooth draped Harappan citizen archetypes + canonical citizen_harappan.usda."""
+    import shutil
+
+    priest = _build_draped_harappan_humanoid(
+        "CitizenPriest",
+        "citizen_priest_elder.usda",
+        primary_cloth_mat=mats["Harappan_Madder_Cloth"],
+        secondary_cloth_mat=mats["Gypsum_Mortar"],
+        skin_mat=mats["Terracotta_Pottery"],
+        hair_mat=mats["Bitumen_Seal"],
+        export_usda=export_usda,
+        win_root=win_root,
+        has_priest_shawl=True,
+    )
+    merchant = _build_draped_harappan_humanoid(
+        "CitizenMerchant",
+        "citizen_merchant.usda",
+        primary_cloth_mat=mats["Harappan_Ochre_Cloth"],
+        secondary_cloth_mat=mats["Gypsum_Mortar"],
+        skin_mat=mats["Terracotta_Pottery"],
+        hair_mat=mats["Bitumen_Seal"],
+        export_usda=export_usda,
+        win_root=win_root,
+        has_turban=True,
+    )
+    artisan = _build_draped_harappan_humanoid(
+        "CitizenArtisan",
+        "citizen_artisan.usda",
+        primary_cloth_mat=mats["Harappan_Madder_Cloth"],
+        secondary_cloth_mat=mats["MudPlaster_Alluvial"],
+        skin_mat=mats["Terracotta_Pottery"],
+        hair_mat=mats["Bitumen_Seal"],
+        export_usda=export_usda,
+        win_root=win_root,
+        has_shoulder_pot=True,
+        pottery_mat=mats["Terracotta_Pottery"],
+    )
+    # Keep canonical citizen_harappan.usda updated to the smooth draped Priest-Elder archetype
+    kits_dir = os.path.join(win_root, "assets", "ivc", "kits_usda")
+    shutil.copyfile(
+        os.path.join(kits_dir, "citizen_priest_elder.usda"),
+        os.path.join(kits_dir, "citizen_harappan.usda"),
+    )
+    return {
+        "citizen_priest_elder": priest,
+        "citizen_merchant": merchant,
+        "citizen_artisan": artisan,
+    }
 
 
 def _smooth_box_blur_2d(arr: np.ndarray, passes: int = 2) -> np.ndarray:
@@ -383,10 +802,11 @@ def build_all_agents_and_props(win_root: str) -> dict:
     tex_dir = os.path.join(win_root, "assets", "ivc", "textures")
     mats = mat_library.ensure_harappan_material_library(tex_dir)
 
+    citizens_info = _build_all_citizens(mats, export_usda, win_root)
     return {
         "bullock_cart_chassis": _build_bullock_cart_chassis(mats, export_usda, win_root),
         "bullock_cart_wheel": _build_bullock_cart_wheel(mats, export_usda, win_root),
         "zebu_proxy": _build_zebu_proxy(mats, export_usda, win_root),
-        "citizen_harappan": _build_citizen_harappan(mats, export_usda, win_root),
+        **citizens_info,
         "relic_pashupati_seal": _build_relic_pashupati_seal(mats, mat_library, export_usda, win_root),
     }

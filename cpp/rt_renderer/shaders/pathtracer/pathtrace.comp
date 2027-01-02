@@ -305,15 +305,28 @@ vec3 PerturbNormalFromTriangle(TriangleGPU tri, vec3 N, vec3 mapN) {
 }
 
 vec3 ApplyGreatBathWaterMicroRipple(vec3 N, vec2 xz, float amp) {
-    vec2 k1 = vec2(3.4, 1.9);
-    vec2 k2 = vec2(-2.3, 4.1);
-    vec2 k3 = vec2(5.7, -3.2);
+    float t = u_Solar.waterAbsorption_time.w;
+    vec2 k1 = vec2(2.7, 1.5);
+    vec2 k2 = vec2(-1.9, 3.3);
+    vec2 k3 = vec2(4.4, -2.6);
+    vec2 k4 = vec2(-5.2, -3.8);
     vec2 grad =
-        k1 * cos(dot(xz, k1)) * 0.45 +
-        k2 * cos(dot(xz, k2)) * 0.35 +
-        k3 * cos(dot(xz, k3)) * 0.20;
+        k1 * cos(dot(xz, k1) - t * 1.15) * 0.42 +
+        k2 * cos(dot(xz, k2) + t * 0.95) * 0.32 +
+        k3 * cos(dot(xz, k3) - t * 1.65) * 0.17 +
+        k4 * cos(dot(xz, k4) + t * 2.05) * 0.09;
     vec3 ripN = normalize(vec3(-grad.x * amp, 1.0, -grad.y * amp));
     return (N.y >= 0.0) ? ripN : -ripN;
+}
+
+float EvalPTUnderwaterCaustics(vec2 hitXZ, vec3 Lsun, float depthM, float timeSec) {
+    vec2 p = hitXZ - Lsun.xz * (depthM / max(Lsun.y, 0.28));
+    vec2 uv1 = p * 2.35 + vec2(timeSec * 0.32, -timeSec * 0.24);
+    vec2 uv2 = mat2(0.80, -0.60, 0.60, 0.80) * (p * 2.95) + vec2(-timeSec * 0.27, timeSec * 0.31);
+    float c1 = sin(uv1.x * 3.1 + cos(uv1.y * 2.7)) + cos(uv1.y * 3.4 - sin(uv1.x * 2.5));
+    float c2 = sin(uv2.x * 2.9 - cos(uv2.y * 3.2)) + cos(uv2.y * 2.8 + sin(uv2.x * 3.0));
+    float ridge = clamp(1.0 - abs(c1 + c2) * 0.42, 0.0, 1.0);
+    return pow(ridge, 3.2) * smoothstep(0.03, 0.22, depthM) * exp(-depthM * 0.72);
 }
 
 float EvalPTStarfield(vec3 dir, float nightFactor) {
@@ -412,6 +425,7 @@ vec3 TracePath(
     vec3 radiance = vec3(0.0);
     vec3 throughput = vec3(1.0);
     bool prevWasDelta = false;
+    bool inShallowWater = false;
     float prevBsdfPdf = 0.0;
     float primaryHitDist = 0.0;
     bool hadPrimaryHit = false;
@@ -459,21 +473,47 @@ vec3 TracePath(
             hit.shadingN = PerturbNormalFromTriangle(triangles[hit.triIndex], hit.shadingN, mapN);
         }
 
-        // Shallow-water dielectric ripple & alluvial Beer-Lambert absorption preset for Great Bath
+        // Shallow-water dielectric ripple & Beer-Lambert medium preset for Great Bath (air=+Y -> water=-Y!)
         bool isShallowWater = ((mat.texIndices_flags.w & RT_MAT_FLAG_SHALLOW_WATER) != 0u);
         if (isShallowWater) {
-            hit.shadingN = ApplyGreatBathWaterMicroRipple(hit.shadingN, hit.pos.xz, max(u_Solar.waterParams.y, 0.015));
+            hit.frontFace = (rayDir.y < 0.0);
+            hit.geomN = hit.frontFace ? vec3(0.0, 1.0, 0.0) : vec3(0.0, -1.0, 0.0);
+            float ripAmp = clamp(u_Solar.waterParams.y, 0.002, 0.015);
+            hit.shadingN = ApplyGreatBathWaterMicroRipple(hit.geomN, hit.pos.xz, ripAmp);
             mat.pbrParams.y = max(u_Solar.waterParams.z, 1.333);
-            mat.pbrParams.z = max(mat.pbrParams.z, 0.94);
-            mat.pbrParams.w = max(mat.pbrParams.w, 0.85);
-            mat.albedo_roughness.a = clamp(mat.albedo_roughness.a, 0.015, 0.05);
+            mat.pbrParams.z = 1.0;
+            mat.pbrParams.w = max(mat.pbrParams.w, 0.90);
+            // Clear surface entry (vec3(1.0)) + GGX roughness 0.058 (>0.05 so microfacet reflection softens sky border!)
+            mat.albedo_roughness.rgb = vec3(1.0);
+            mat.albedo_roughness.a = 0.058;
+        } else if (u_Solar.waterParams.w > 0.5 &&
+                   abs(hit.pos.x - (-118.0)) < 4.18 &&
+                   abs(hit.pos.z - (-46.0)) < 6.68 &&
+                   hit.pos.y < 7.50) {
+            // World-Y Waterline Capillary Wetness Darkening on Great Bath tank bricks & stairs
+            float wetness = 1.0 - smoothstep(7.06, 7.48, hit.pos.y);
+            mat.albedo_roughness.rgb *= mix(1.0, 0.60, wetness);
+            mat.albedo_roughness.a = mix(mat.albedo_roughness.a, 0.22, wetness);
         }
 
-        // Beer-Lambert absorption when exiting a transmissive dielectric medium (e.g. Great Bath water over brick stairs)
-        if (!hit.frontFace && mat.pbrParams.z > 0.0 && mat.pbrParams.w > 0.0) {
-            vec3 sigmaA = isShallowWater
-                ? (max(u_Solar.waterAbsorption_time.rgb, vec3(0.42, 0.15, 0.12)) * mat.pbrParams.w)
-                : (-log(clamp(mat.albedo_roughness.rgb, vec3(1e-4), vec3(1.0))) * mat.pbrParams.w);
+        // True 3D Beer-Lambert absorption + turquoise-emerald volume scatter along submerged Great Bath ray segments!
+        if (inShallowWater) {
+            vec3 sigmaA = max(u_Solar.waterAbsorption_time.rgb, vec3(0.55, 0.16, 0.12)) * 0.85;
+            vec3 waterTrans = exp(-sigmaA * min(hit.t, 10.0));
+            float silt = clamp(u_Solar.waterParams.x, 0.04, 0.85);
+            vec3 scatterTint = mix(vec3(0.06, 0.25, 0.27), vec3(0.14, 0.28, 0.24), silt * 0.55);
+            vec3 volIrrad = max(
+                u_Solar.sunColor_elevation.rgb * u_Solar.sunDir_intensity.w * 0.24 +
+                u_Params.skyHorizon_pad.rgb * u_Params.skyZenith_intensity.a * 0.42,
+                vec3(0.08, 0.12, 0.18));
+            radiance += throughput * (vec3(1.0) - waterTrans) * scatterTint * volIrrad;
+            throughput *= waterTrans;
+            if (!isShallowWater) {
+                // Keep subtle upward return attenuation for secondary underwater bounces
+                inShallowWater = false;
+            }
+        } else if (!hit.frontFace && mat.pbrParams.z > 0.0 && mat.pbrParams.w > 0.0) {
+            vec3 sigmaA = -log(clamp(mat.albedo_roughness.rgb, vec3(1e-4), vec3(1.0))) * mat.pbrParams.w;
             throughput *= exp(-sigmaA * hit.t);
         }
 
@@ -527,12 +567,12 @@ vec3 TracePath(
                 vec3 shadowOrigin = OffsetRayOrigin(hit.pos, hit.geomN, Lsun);
                 HitInfo sunShadowHit;
                 uint sunShadowCost;
-                bool sunOccluded = TraceBVH(shadowOrigin, Lsun, 1e-4, 1e20, true, sunShadowHit, sunShadowCost);
-                // Allow transmissive Great Bath water surface to pass attenuated sunlight onto submerged brick steps!
+                // Use anyHit=false so closest hit populates matID/pos/geomN and transparent water planes pass sunlight!
+                bool sunOccluded = TraceBVH(shadowOrigin, Lsun, 1e-4, 1e20, false, sunShadowHit, sunShadowCost);
                 if (sunOccluded && sunShadowHit.matID < uint(materials.length())) {
                     MaterialGPU occlMat = materials[sunShadowHit.matID];
                     if ((occlMat.texIndices_flags.w & RT_MAT_FLAG_SHALLOW_WATER) != 0u) {
-                        vec3 contOrigin = OffsetRayOrigin(sunShadowHit.pos, -sunShadowHit.geomN, Lsun);
+                        vec3 contOrigin = OffsetRayOrigin(sunShadowHit.pos, sunShadowHit.geomN, Lsun);
                         HitInfo secondHit;
                         uint secondCost;
                         sunOccluded = TraceBVH(contOrigin, Lsun, 1e-4, 1e20, true, secondHit, secondCost);
@@ -541,8 +581,26 @@ vec3 TracePath(
                 if (!sunOccluded) {
                     vec3 fSun = EvalBSDF(mat, hit.shadingN, V, Lsun, enableOrenNayar);
                     vec3 sunIrrad = u_Solar.sunColor_elevation.rgb * u_Solar.sunDir_intensity.w;
+                    // Project underwater solar caustics + Beer-Lambert sun attenuation onto submerged Great Bath steps
+                    if (abs(hit.pos.x - (-118.0)) < 4.18 && abs(hit.pos.z - (-46.0)) < 6.68 && hit.pos.y < 7.06) {
+                        float subDepth = clamp(7.07 - hit.pos.y, 0.0, 3.0);
+                        float sunWaterPath = subDepth / max(Lsun.y, 0.25);
+                        vec3 sunTrans = exp(-vec3(0.55, 0.16, 0.12) * 0.55 * sunWaterPath);
+                        float caust = EvalPTUnderwaterCaustics(hit.pos.xz, Lsun, subDepth, u_Solar.waterAbsorption_time.w);
+                        sunIrrad *= sunTrans * (1.0 + 0.85 * caust);
+                    }
                     radiance += throughput * fSun * sunIrrad * NdotLsun;
                 }
+            }
+
+            // Warm sunlit sandstone/terracotta courtyard bounce fill for shaded Harappan colonnade galleries
+            if (bounce == 0u && !isShallowWater && mat.pbrParams.z < 0.25 && u_Solar.moonDir_nightFactor.w < 0.5) {
+                float hemiUp = clamp(hit.shadingN.y * 0.5 + 0.5, 0.0, 1.0);
+                vec3 courtBounce = mix(
+                    vec3(0.46, 0.30, 0.20),
+                    u_Params.skyHorizon_pad.rgb * u_Params.skyZenith_intensity.a,
+                    hemiUp) * (0.11 * u_Solar.sunDir_intensity.w);
+                radiance += throughput * clamp(mat.albedo_roughness.rgb, vec3(0.0), vec3(1.0)) * courtBounce * (1.0 - clamp(mat.pbrParams.x, 0.0, 1.0));
             }
         }
 
@@ -630,6 +688,10 @@ vec3 TracePath(
         throughput *= bsdfSample.weight;
         prevWasDelta = bsdfSample.isDelta;
         prevBsdfPdf = bsdfSample.pdf;
+        if (isShallowWater && dot(bsdfSample.dir, hit.geomN) < 0.0) {
+            // Ray transmitted across the single-sided water plane
+            inShallowWater = (bsdfSample.dir.y < 0.0);
+        }
 
         rayOrigin = OffsetRayOrigin(hit.pos, hit.geomN, bsdfSample.dir);
         rayDir = bsdfSample.dir;

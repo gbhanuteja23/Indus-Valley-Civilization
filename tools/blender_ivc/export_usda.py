@@ -185,18 +185,31 @@ def export_kit_usda(
     usda_txt = re.sub(r"@([^@\n]+textures[\\/][^@\n]+)@", _norm_tex, usda_txt)
 
     if add_static_collider:
-        # Add PhysicsCollisionAPI onto solid architectural meshes (excluding water planes)
-        usda_txt = usda_txt.replace(
-            'prepend apiSchemas = ["MaterialBindingAPI"]',
-            'prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]',
-        )
-        # Ensure GreatBath_Water surface meshes don't block movement as solid colliders
-        if "GreatBath_Water" in usda_txt:
-            usda_txt = re.sub(
-                r'(def Material "GreatBath_Water"[^{]*\{)',
-                r'\1',
-                usda_txt,
+        # Add PhysicsCollisionAPI onto solid architectural meshes, excluding GreatBath_WaterSurface
+        def _inject_collider(m: re.Match[str]) -> str:
+            mesh_name = m.group(1)
+            header = m.group(0)
+            if "WaterSurface" in mesh_name:
+                return header
+            return header.replace(
+                'prepend apiSchemas = ["MaterialBindingAPI"]',
+                'prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]',
             )
+
+        usda_txt = re.sub(
+            r'def Mesh "([^"]+)" \([\s\S]*?\)',
+            _inject_collider,
+            usda_txt,
+        )
+
+    # Ensure GreatBath_Water UsdPreviewSurface explicitly carries shallowWater, dielectric opacity & calm GGX roughness
+    if 'def Material "GreatBath_Water"' in usda_txt:
+        usda_txt = re.sub(
+            r'(def Material "GreatBath_Water"[\s\S]*?uniform token info:id = "UsdPreviewSurface"[\s\S]*?)float inputs:opacity = [0-9.]+([\s\S]*?)float inputs:roughness = [0-9.]+',
+            r'\1float inputs:opacity = 0.06\n                float inputs:absorptionDensity = 0.95\n                bool inputs:shallowWater = 1\2float inputs:roughness = 0.062',
+            usda_txt,
+            count=1,
+        )
 
     with open(win_usda_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(usda_txt)

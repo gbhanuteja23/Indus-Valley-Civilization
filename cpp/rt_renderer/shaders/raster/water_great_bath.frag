@@ -54,6 +54,19 @@ float FresnelDielectricSchlick(float cosTheta, float ior) {
     return r0 + (1.0 - r0) * (x2 * x2 * x);
 }
 
+// Dual-scroll projected interference caustics across submerged Harappan brick treads
+float EvalUnderwaterCaustics(vec2 hitXZ, vec3 Lsun, float depthM, float timeSec) {
+    vec2 p = hitXZ - Lsun.xz * (depthM / max(Lsun.y, 0.28));
+    vec2 uv1 = p * 2.35 + vec2(timeSec * 0.32, -timeSec * 0.24);
+    vec2 uv2 = mat2(0.80, -0.60, 0.60, 0.80) * (p * 2.95) + vec2(-timeSec * 0.27, timeSec * 0.31);
+    float c1 = sin(uv1.x * 3.1 + cos(uv1.y * 2.7)) + cos(uv1.y * 3.4 - sin(uv1.x * 2.5));
+    float c2 = sin(uv2.x * 2.9 - cos(uv2.y * 3.2)) + cos(uv2.y * 2.8 + sin(uv2.x * 3.0));
+    float ridge = clamp(1.0 - abs(c1 + c2) * 0.42, 0.0, 1.0);
+    float caustic = pow(ridge, 3.2);
+    float depthMask = smoothstep(0.03, 0.22, depthM) * exp(-depthM * 0.72);
+    return caustic * depthMask;
+}
+
 vec3 SampleSkyReflection(vec3 dir, vec3 worldPos) {
     float intensity = max(u_SkyZenithIntensity.a, 0.25);
     vec3 sky;
@@ -69,7 +82,7 @@ vec3 SampleSkyReflection(vec3 dir, vec3 worldPos) {
         if (u_Solar.sunColor_elevation.w > -0.06 && dayVis > 0.01) {
             vec3 sunDir = normalize(u_Solar.sunDir_intensity.xyz);
             float sunCos = max(dot(dir, sunDir), 0.0);
-            sky += u_Solar.sunColor_elevation.rgb * pow(sunCos, 180.0) * u_Solar.sunDir_intensity.w * 2.2 * dayVis;
+            sky += u_Solar.sunColor_elevation.rgb * pow(sunCos, 180.0) * u_Solar.sunDir_intensity.w * 2.0 * dayVis;
             sky += u_Solar.hazeColor_density.rgb * pow(sunCos, 8.0) * 0.22 * dayVis;
         }
         if (nightFactor > 0.01) {
@@ -78,12 +91,13 @@ vec3 SampleSkyReflection(vec3 dir, vec3 worldPos) {
             float moonDisk = smoothstep(0.99945, 0.99982, moonCos);
             sky += u_Solar.moonColor_lampFactor.rgb * (moonDisk * 3.8 + pow(moonCos, 110.0) * 1.45 + pow(moonCos, 14.0) * 0.28) * nightFactor;
         }
-        // Subtle warm colonnade brick & dusk oil-lamp reflection around the Great Bath tank rim
+        // Soft sunlit colonnade pier, sandstone coping & madder-drape reflection around Great Bath rim
         if (abs(worldPos.x - (-118.0)) < 9.0 && abs(worldPos.z - (-46.0)) < 14.0) {
-            float galleryMask = smoothstep(0.55, 0.08, max(dir.y, 0.0));
-            vec3 colonnadeRefl = vec3(0.42, 0.22, 0.14) * max(u_Solar.sunDir_intensity.w * 0.18, 0.08);
+            float galleryMask = smoothstep(0.58, 0.10, max(dir.y, 0.0));
+            float pierBands = 0.78 + 0.22 * sin(dir.z * 22.0) * cos(dir.x * 18.0);
+            vec3 colonnadeRefl = vec3(0.54, 0.34, 0.22) * pierBands * max(u_Solar.sunDir_intensity.w * 0.24, 0.10);
             colonnadeRefl += vec3(1.0, 0.54, 0.18) * u_Solar.moonColor_lampFactor.w * 0.55;
-            sky = mix(sky, colonnadeRefl, galleryMask * 0.42);
+            sky = mix(sky, colonnadeRefl, galleryMask * 0.48);
         }
     }
     return sky;
@@ -98,9 +112,9 @@ void main() {
     vec3 V = (waterRayDist > 1e-5) ? (-camToWater / waterRayDist) : vec3(0.0, 1.0, 0.0);
 
     float timeSec = u_Solar.waterAbsorption_time.w;
-    float rippleAmp = max(u_Solar.waterParams.y, 0.015);
+    float rippleAmp = clamp(u_Solar.waterParams.y, 0.002, 0.035);
     float waterIOR = max(u_Solar.waterParams.z, 1.333);
-    float siltTurbidity = clamp(u_Solar.waterParams.x, 0.05, 0.95);
+    float siltTurbidity = clamp(u_Solar.waterParams.x, 0.04, 0.85);
 
     vec3 N = SynthesizeGreatBathRippleNormal(vWorldPos.xz, timeSec, rippleAmp);
     if (dot(N, V) < 0.0) {
@@ -112,7 +126,7 @@ void main() {
     float prelimColumn = clamp(rawBgDist - waterRayDist, 0.0, 8.0);
 
     // Refract screen-space lookup over submerged brick staircase treads (guarded against above-water edge bleeding)
-    vec2 refractOffset = N.xz * min(0.018 * prelimColumn, 0.022);
+    vec2 refractOffset = N.xz * min(0.016 * prelimColumn, 0.020);
     vec2 refrUV = clamp(screenUV + refractOffset, vec2(0.001), vec2(0.999));
     float refrBgDist = texture(u_SceneRayDistTex, refrUV).r;
     if (refrBgDist < waterRayDist) {
@@ -120,12 +134,11 @@ void main() {
         refrBgDist = rawBgDist;
     }
 
-    float waterPath = clamp(refrBgDist - waterRayDist, 0.02, 12.0);
-    float verticalDepthEst = waterPath * max(abs(V.y), 0.25);
+    float waterPath = max(refrBgDist - waterRayDist, 0.0);
+    float verticalDepthEst = waterPath * max(abs(V.y), 0.28);
 
     vec3 submergedBrick = texture(u_SceneColorTex, refrUV).rgb;
 
-    // Subtle shallow-water solar caustic shimmer across submerged Harappan brick steps
     vec3 Lsun = (u_Solar.waterParams.w > 0.5)
         ? normalize(u_Solar.sunDir_intensity.xyz)
         : normalize(u_KeyLightPosInt.xyz - vWorldPos);
@@ -133,22 +146,24 @@ void main() {
         ? (u_Solar.sunColor_elevation.rgb * u_Solar.sunDir_intensity.w)
         : (u_KeyLightColor.rgb * 1.5);
 
-    float causticWave = 0.5 + 0.5 * sin(vWorldPos.x * 7.5 + timeSec * 2.1) * cos(vWorldPos.z * 6.8 - timeSec * 1.8);
-    float shallowFade = exp(-verticalDepthEst * 1.15) * smoothstep(0.02, 0.25, verticalDepthEst);
-    submergedBrick *= (1.0 + 0.22 * causticWave * shallowFade * max(Lsun.y, 0.0));
+    // Project dual-scroll animated solar caustics onto submerged brick steps & ledges
+    vec3 rayDirWorld = -V;
+    vec2 submergedHitXZ = vWorldPos.xz + rayDirWorld.xz * min(waterPath, 6.0);
+    float caustics = EvalUnderwaterCaustics(submergedHitXZ, Lsun, verticalDepthEst, timeSec);
+    float dayVis = (u_Solar.waterParams.w > 0.5) ? (1.0 - clamp(u_Solar.moonDir_nightFactor.w, 0.0, 1.0)) : 1.0;
+    submergedBrick += submergedBrick * caustics * 0.68 * max(Lsun.y, 0.0) * dayVis;
 
-    // Beer-Lambert wavelength absorption + suspended mineral/alluvial silt in-scattering
-    float densityScale = max(u_WaterTintDensity.w, 0.45);
-    vec3 sigmaA = max(u_Solar.waterAbsorption_time.rgb, vec3(0.42, 0.15, 0.12)) * densityScale;
-    vec3 transmittance = exp(-sigmaA * waterPath);
+    // Beer-Lambert wavelength absorption (absorbs red fastest -> clean translucent turquoise-emerald at 1.0-2.4m)
+    vec3 sigmaA = max(u_Solar.waterAbsorption_time.rgb, vec3(0.55, 0.16, 0.12)) * max(u_WaterTintDensity.w * 0.88, 0.65);
+    vec3 transmittance = exp(-sigmaA * min(waterPath, 10.0));
 
-    vec3 siltScatterTint = mix(vec3(0.11, 0.30, 0.29), vec3(0.32, 0.35, 0.26), siltTurbidity);
-    vec3 inScatter = siltScatterTint * (sunLightRad * 0.22 + u_SkyHorizonType.rgb * 0.28) *
-                     (1.0 - exp(-waterPath * (0.45 + 1.35 * siltTurbidity)));
+    // Gentle luminous deep-water turquoise volume scatter tint
+    vec3 scatterTint = mix(vec3(0.06, 0.25, 0.27), vec3(0.14, 0.28, 0.24), siltTurbidity * 0.55);
+    vec3 scatterIrrad = max(sunLightRad * 0.28 + u_SkyHorizonType.rgb * 0.44, vec3(0.09, 0.14, 0.20));
+    vec3 scatterColor = scatterTint * scatterIrrad;
+    vec3 refracted = mix(scatterColor, submergedBrick, transmittance);
 
-    vec3 underwaterRad = submergedBrick * transmittance + inScatter;
-
-    // Schlick Fresnel reflection + crisp solar GGX micro-glint + shoreline masonry meniscus foam/wetness
+    // Schlick Fresnel (Air 1.0 -> Water 1.333, F0 ~= 0.02) + solar micro-glint
     float NdotV = clamp(dot(N, V), 0.001, 1.0);
     float Fr = FresnelDielectricSchlick(NdotV, waterIOR);
     vec3 reflDir = reflect(-V, N);
@@ -156,17 +171,15 @@ void main() {
 
     vec3 H = normalize(V + Lsun);
     float NdotH = max(dot(N, H), 0.0);
-    float alpha = 0.032;
+    float alpha = 0.038;
     float a2 = alpha * alpha;
     float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
     float D = a2 / max(PI * denom * denom, 1e-6);
-    vec3 sunGlint = sunLightRad * D * Fr * 0.18 * max(dot(N, Lsun), 0.0);
+    vec3 sunGlint = sunLightRad * D * Fr * 0.15 * max(dot(N, Lsun), 0.0);
 
-    vec3 waterColor = mix(underwaterRad, reflRad, clamp(Fr, 0.02, 0.96)) + sunGlint;
-
-    // Shallow brick-edge contact rim (< 6 cm depth on staircase treads)
-    float edgeHighlight = 1.0 - smoothstep(0.0, 0.06, verticalDepthEst);
-    waterColor = mix(waterColor, submergedBrick * 0.92 + reflRad * 0.08, edgeHighlight * 0.45);
+    // Soft 8 cm shore fade so waterline brick edges never clip harshly
+    float edgeSoft = smoothstep(0.0, 0.08, verticalDepthEst);
+    vec3 waterColor = mix(submergedBrick, mix(refracted, reflRad, clamp(Fr, 0.02, 0.94)), edgeSoft) + sunGlint * edgeSoft;
 
     // Dust-haze aerial perspective
     if (u_Solar.waterParams.w > 0.5 && u_Solar.hazeColor_density.w > 0.0) {

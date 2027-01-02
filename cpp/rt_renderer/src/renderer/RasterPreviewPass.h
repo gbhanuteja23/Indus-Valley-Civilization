@@ -54,6 +54,7 @@ private:
     Shader m_WaterShader;
     Shader m_SkyShader;
     Shader m_WireShader;
+    Shader m_SSAOShader;
     Framebuffer m_Framebuffer;
     Framebuffer m_RefractSnapshotFBO;
     Texture2D m_FallbackWhiteTex;

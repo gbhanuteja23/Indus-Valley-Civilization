@@ -48,6 +48,13 @@ std::optional<RasterPreviewPass> RasterPreviewPass::Create(
         return std::nullopt;
     }
 
+    const std::filesystem::path postDir = shadersDir / "post";
+    auto ssao = Shader::CreateFromFiles(postDir / "fullscreen.vert", postDir / "ssao_apply.frag", opts, &err);
+    if (!ssao || !ssao->IsValid()) {
+        Logger::Error("RasterPreviewPass", "Failed to compile ssao_apply shader: " + err);
+        return std::nullopt;
+    }
+
     // Attachment 0: HDR scene radiance (RGBA32F); Attachment 1: world-ray distance (R32F) for Great Bath water absorption
     FramebufferSpec fbSpec;
     fbSpec.width = safeW;
@@ -94,6 +101,7 @@ std::optional<RasterPreviewPass> RasterPreviewPass::Create(
     pass.m_WaterShader = std::move(*water);
     pass.m_SkyShader = std::move(*sky);
     pass.m_WireShader = std::move(*wire);
+    pass.m_SSAOShader = std::move(*ssao);
     pass.m_Framebuffer = std::move(*fbo);
     pass.m_RefractSnapshotFBO = std::move(*refractFBO);
     pass.m_FallbackWhiteTex = std::move(*whiteTex);
@@ -379,8 +387,8 @@ void RasterPreviewPass::Render(Scene& scene, bool wireframe) {
         cursor = batchEnd;
     }
 
-    // 4. Great Bath Shallow-Water Pass (DSA glBlitNamedFramebuffer snapshot -> WSLg D3D12 safe!)
-    if (!wireframe && !waterEntities.empty()) {
+    // 3.5. Fast 8-Tap Screen-Space Ambient Occlusion (SSAO) Contact-Shadow Pass
+    if (!wireframe && !opaqueItems.empty()) {
         const GLint bw = static_cast<GLint>(m_Width);
         const GLint bh = static_cast<GLint>(m_Height);
         const GLuint srcFbo = m_Framebuffer.GetID();
@@ -393,6 +401,48 @@ void RasterPreviewPass::Render(Scene& scene, bool wireframe) {
         glNamedFramebufferReadBuffer(srcFbo, GL_COLOR_ATTACHMENT1);
         glNamedFramebufferDrawBuffer(dstFbo, GL_COLOR_ATTACHMENT1);
         glBlitNamedFramebuffer(srcFbo, dstFbo, 0, 0, bw, bh, 0, 0, bw, bh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+        glNamedFramebufferReadBuffer(srcFbo, GL_COLOR_ATTACHMENT0);
+        const GLenum mainDrawBufs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
+        glNamedFramebufferDrawBuffers(srcFbo, 2, mainDrawBufs);
+
+        m_Framebuffer.Bind();
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        m_SSAOShader.Bind();
+        m_SSAOShader.SetInt("u_ColorTex", 0);
+        m_SSAOShader.SetInt("u_RayDistTex", 1);
+        m_SSAOShader.SetVec4("u_ViewportDims", glm::vec4(
+            static_cast<float>(m_Width),
+            static_cast<float>(m_Height),
+            1.0f / static_cast<float>(m_Width),
+            1.0f / static_cast<float>(m_Height)));
+        m_RefractSnapshotFBO.GetColorAttachment(0).Bind(0);
+        m_RefractSnapshotFBO.GetColorAttachment(1).Bind(1);
+        m_EmptyVAO.Bind();
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        VertexArray::Unbind();
+        Shader::Unbind();
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+    }
+
+    // 4. Great Bath Shallow-Water Pass (DSA glBlitNamedFramebuffer snapshot -> WSLg D3D12 safe!)
+    if (!wireframe && !waterEntities.empty()) {
+        const GLint bw = static_cast<GLint>(m_Width);
+        const GLint bh = static_cast<GLint>(m_Height);
+        const GLuint srcFbo = m_Framebuffer.GetID();
+        const GLuint dstFbo = m_RefractSnapshotFBO.GetID();
+
+        glNamedFramebufferReadBuffer(srcFbo, GL_COLOR_ATTACHMENT0);
+        glNamedFramebufferDrawBuffer(dstFbo, GL_COLOR_ATTACHMENT0);
+        glBlitNamedFramebuffer(srcFbo, dstFbo, 0, 0, bw, bh, 0, 0, bw, bh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+        if (opaqueItems.empty()) {
+            glNamedFramebufferReadBuffer(srcFbo, GL_COLOR_ATTACHMENT1);
+            glNamedFramebufferDrawBuffer(dstFbo, GL_COLOR_ATTACHMENT1);
+            glBlitNamedFramebuffer(srcFbo, dstFbo, 0, 0, bw, bh, 0, 0, bw, bh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        }
 
         glNamedFramebufferReadBuffer(srcFbo, GL_COLOR_ATTACHMENT0);
         const GLenum mainDrawBufs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };

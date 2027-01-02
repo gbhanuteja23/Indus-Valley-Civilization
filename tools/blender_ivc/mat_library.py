@@ -265,6 +265,107 @@ def _build_principled_material(
     return mat
 
 
+def _generate_sandstone_tile_maps(tex_dir_win: str, size: int = 512) -> dict[str, bpy.types.Image]:
+    """Generate sun-bleached alluvial sandstone/gypsum courtyard deck tiles (~1.12m x 1.12m = 3x3 dressed pavers)."""
+    albedo_path = os.path.join(tex_dir_win, "sandstone_bleached_tiles_albedo.png")
+    normal_path = os.path.join(tex_dir_win, "sandstone_bleached_tiles_normal.png")
+    rough_path = os.path.join(tex_dir_win, "sandstone_bleached_tiles_roughness.png")
+
+    yy, xx = np.meshgrid(
+        np.linspace(0.0, 1.0, size, endpoint=False),
+        np.linspace(0.0, 1.0, size, endpoint=False),
+        indexing="ij",
+    )
+    rows = 3.0
+    cols = 3.0
+    rf = yy * rows
+    ri = np.floor(rf).astype(np.int32)
+    rl = rf - ri
+    cf = xx * cols + (ri % 2) * 0.5
+    ci = np.floor(cf).astype(np.int32) % 3
+    cl = cf - np.floor(cf)
+
+    joint = np.minimum(np.minimum(rl, 1.0 - rl), np.minimum(cl, 1.0 - cl))
+    tile_mask = np.clip((joint - 0.022) / 0.020, 0.0, 1.0).astype(np.float32)
+
+    thash = ((ri * 73856093) ^ (ci * 19349663)) & 0xFFFF
+    trand = thash.astype(np.float32) / 65535.0
+    grain = _tileable_fbm(size, seed=808, octaves=(4, 8, 16, 32))
+    grunge = _tileable_fbm(size, seed=809, octaves=(3, 6, 12))
+
+    # Sun-bleached warm cream/ochre sandstone contrasting cleanly against darker inner tank kiln brick
+    tr = 0.80 + 0.09 * trand + 0.06 * (grain - 0.5)
+    tg = 0.72 + 0.08 * trand + 0.05 * (grain - 0.5)
+    tb = 0.57 + 0.07 * trand + 0.04 * (grain - 0.5)
+    tile_rgb = np.stack([tr, tg, tb], axis=-1)
+    joint_rgb = np.array([0.52, 0.45, 0.36], dtype=np.float32)[None, None, :]
+    albedo_rgb = np.clip(joint_rgb * (1.0 - tile_mask[..., None]) + tile_rgb * tile_mask[..., None], 0.05, 0.96)
+    albedo_rgba = np.concatenate([albedo_rgb.astype(np.float32), np.ones((size, size, 1), dtype=np.float32)], axis=-1)
+
+    height = np.clip(tile_mask * (0.84 + 0.16 * grain) + (1.0 - tile_mask) * 0.25, 0.0, 1.0).astype(np.float32)
+    normal_rgba = _height_to_normal_rgba(height, strength=2.6)
+
+    # +/- 0.14 grunge variation in Non-Color roughness
+    rough_val = np.clip(0.68 + 0.16 * (grunge - 0.5) + 0.20 * (1.0 - tile_mask), 0.44, 0.95).astype(np.float32)
+    rough_rgba = np.stack([rough_val, rough_val, rough_val, np.ones_like(rough_val)], axis=-1)
+
+    return {
+        "albedo": _save_rgba_float_image("IVC_SandstoneTiles_Albedo", albedo_rgba, albedo_path, is_data=False),
+        "normal": _save_rgba_float_image("IVC_SandstoneTiles_Normal", normal_rgba, normal_path, is_data=True),
+        "roughness": _save_rgba_float_image("IVC_SandstoneTiles_Rough", rough_rgba, rough_path, is_data=True),
+    }
+
+
+def _generate_woven_cloth_maps(
+    tex_dir_win: str,
+    prefix: str,
+    base_rgb: tuple[float, float, float],
+    trim_rgb: tuple[float, float, float],
+    seed: int,
+    size: int = 512,
+) -> dict[str, bpy.types.Image]:
+    """Generate woven Indus cotton textile maps (madder-red / turmeric-ochre) with subtle Harappan border motifs."""
+    albedo_path = os.path.join(tex_dir_win, f"{prefix}_albedo.png")
+    normal_path = os.path.join(tex_dir_win, f"{prefix}_normal.png")
+    rough_path = os.path.join(tex_dir_win, f"{prefix}_roughness.png")
+
+    yy, xx = np.meshgrid(
+        np.linspace(0.0, 1.0, size, endpoint=False),
+        np.linspace(0.0, 1.0, size, endpoint=False),
+        indexing="ij",
+    )
+    weave = 0.5 + 0.25 * np.sin(xx * 96.0 * np.pi) + 0.25 * np.sin(yy * 96.0 * np.pi)
+    folds = 0.5 + 0.5 * np.sin(xx * 8.0 * np.pi + 0.4 * np.sin(yy * 4.0 * np.pi))
+    noise = _tileable_fbm(size, seed=seed, octaves=(4, 8, 16, 32))
+
+    # Subtle Priest-King style trefoil/dot & border band accents
+    border = ((np.abs(yy - 0.12) < 0.025) | (np.abs(yy - 0.88) < 0.025)).astype(np.float32)
+    gx = (xx * 6.0) - np.floor(xx * 6.0) - 0.5
+    gy = (yy * 6.0) - np.floor(yy * 6.0) - 0.5
+    rosette = ((gx * gx + gy * gy) < 0.012).astype(np.float32) * 0.55
+    motif = np.clip(border + rosette * (1.0 - border), 0.0, 1.0)
+
+    shade = 0.88 + 0.16 * folds + 0.10 * (noise - 0.5)
+    cloth_rgb = np.stack(
+        [base_rgb[0] * shade, base_rgb[1] * shade, base_rgb[2] * shade],
+        axis=-1,
+    )
+    trim_col = np.array(trim_rgb, dtype=np.float32)[None, None, :]
+    albedo_rgb = np.clip(cloth_rgb * (1.0 - 0.75 * motif[..., None]) + trim_col * (0.75 * motif[..., None]), 0.04, 0.96)
+    albedo_rgba = np.concatenate([albedo_rgb.astype(np.float32), np.ones((size, size, 1), dtype=np.float32)], axis=-1)
+
+    height = np.clip(0.55 * folds + 0.30 * weave + 0.15 * noise, 0.0, 1.0).astype(np.float32)
+    normal_rgba = _height_to_normal_rgba(height, strength=1.8)
+    rough_val = np.clip(0.84 + 0.10 * (0.5 - folds) + 0.06 * (noise - 0.5), 0.65, 0.97).astype(np.float32)
+    rough_rgba = np.stack([rough_val, rough_val, rough_val, np.ones_like(rough_val)], axis=-1)
+
+    return {
+        "albedo": _save_rgba_float_image(f"IVC_{prefix}_Albedo", albedo_rgba, albedo_path, is_data=False),
+        "normal": _save_rgba_float_image(f"IVC_{prefix}_Normal", normal_rgba, normal_path, is_data=True),
+        "roughness": _save_rgba_float_image(f"IVC_{prefix}_Rough", rough_rgba, rough_path, is_data=True),
+    }
+
+
 def ensure_harappan_material_library(tex_dir_win: str) -> dict[str, bpy.types.Material]:
     """Build or load all canonical Mature Harappan USDPreviewSurface materials."""
     os.makedirs(tex_dir_win, exist_ok=True)
@@ -282,13 +383,13 @@ def ensure_harappan_material_library(tex_dir_win: str) -> dict[str, bpy.types.Ma
     )
     gypsum_maps = _generate_surface_maps(
         tex_dir_win, "gypsum_mortar",
-        base_rgb=(0.79, 0.74, 0.64), var_rgb=(0.08, 0.07, 0.06),
-        base_rough=0.78, bump_strength=1.1, seed=404,
+        base_rgb=(0.82, 0.77, 0.67), var_rgb=(0.10, 0.09, 0.07),
+        base_rough=0.76, bump_strength=1.2, seed=404,
     )
     timber_maps = _generate_surface_maps(
         tex_dir_win, "teak_timber",
-        base_rgb=(0.35, 0.22, 0.13), var_rgb=(0.14, 0.09, 0.06),
-        base_rough=0.73, bump_strength=2.2, seed=505, anisotropic_wood=True,
+        base_rgb=(0.31, 0.19, 0.11), var_rgb=(0.14, 0.09, 0.06),
+        base_rough=0.71, bump_strength=2.3, seed=505, anisotropic_wood=True,
     )
     pottery_maps = _generate_surface_maps(
         tex_dir_win, "terracotta_pottery",
@@ -300,22 +401,46 @@ def ensure_harappan_material_library(tex_dir_win: str) -> dict[str, bpy.types.Ma
         base_rgb=(0.72, 0.59, 0.41), var_rgb=(0.09, 0.08, 0.06),
         base_rough=0.36, bump_strength=0.9, seed=707,
     )
+    sandstone_maps = _generate_sandstone_tile_maps(tex_dir_win)
+    madder_maps = _generate_woven_cloth_maps(
+        tex_dir_win, "harappan_madder_cloth",
+        base_rgb=(0.69, 0.19, 0.13), trim_rgb=(0.88, 0.74, 0.44), seed=901,
+    )
+    ochre_maps = _generate_woven_cloth_maps(
+        tex_dir_win, "harappan_ochre_cloth",
+        base_rgb=(0.77, 0.54, 0.23), trim_rgb=(0.24, 0.27, 0.36), seed=902,
+    )
+    bark_maps = _generate_surface_maps(
+        tex_dir_win, "bark_harappan_tree",
+        base_rgb=(0.38, 0.31, 0.24), var_rgb=(0.15, 0.12, 0.09),
+        base_rough=0.89, bump_strength=2.8, seed=903, anisotropic_wood=True,
+    )
+    foliage_maps = _generate_surface_maps(
+        tex_dir_win, "foliage_harappan_canopy",
+        base_rgb=(0.24, 0.44, 0.18), var_rgb=(0.14, 0.18, 0.09),
+        base_rough=0.67, bump_strength=2.1, seed=904,
+    )
 
     return {
-        "KilnBrick_124": _build_principled_material("KilnBrick_124", brick_maps, roughness=0.86, ior=1.52),
+        "KilnBrick_124": _build_principled_material("KilnBrick_124", brick_maps, roughness=0.85, ior=1.52),
         "MudPlaster_Alluvial": _build_principled_material("MudPlaster_Alluvial", plaster_maps, roughness=0.90, ior=1.48),
         "Bitumen_Seal": _build_principled_material("Bitumen_Seal", bitumen_maps, roughness=0.45, ior=1.58),
-        "Gypsum_Mortar": _build_principled_material("Gypsum_Mortar", gypsum_maps, roughness=0.78, ior=1.50),
-        "Teak_Timber": _build_principled_material("Teak_Timber", timber_maps, roughness=0.73, ior=1.47),
+        "Gypsum_Mortar": _build_principled_material("Gypsum_Mortar", gypsum_maps, roughness=0.76, ior=1.50),
+        "Teak_Timber": _build_principled_material("Teak_Timber", timber_maps, roughness=0.71, ior=1.47),
         "Terracotta_Pottery": _build_principled_material("Terracotta_Pottery", pottery_maps, roughness=0.54, ior=1.52),
         "Steatite_Carved": _build_principled_material("Steatite_Carved", steatite_maps, roughness=0.36, ior=1.56),
+        "Sandstone_Bleached_Tiles": _build_principled_material("Sandstone_Bleached_Tiles", sandstone_maps, roughness=0.68, ior=1.51),
+        "Harappan_Madder_Cloth": _build_principled_material("Harappan_Madder_Cloth", madder_maps, roughness=0.84, ior=1.46),
+        "Harappan_Ochre_Cloth": _build_principled_material("Harappan_Ochre_Cloth", ochre_maps, roughness=0.84, ior=1.46),
+        "Bark_Harappan_Tree": _build_principled_material("Bark_Harappan_Tree", bark_maps, roughness=0.89, ior=1.49),
+        "Foliage_Harappan_Canopy": _build_principled_material("Foliage_Harappan_Canopy", foliage_maps, roughness=0.67, ior=1.45),
         "GreatBath_Water": _build_principled_material(
             "GreatBath_Water",
             None,
-            base_color=(0.22, 0.55, 0.51, 1.0),
-            roughness=0.03,
+            base_color=(0.18, 0.56, 0.54, 1.0),
+            roughness=0.062,
             metallic=0.0,
             ior=1.333,
-            alpha=0.08,
+            alpha=0.06,
         ),
     }

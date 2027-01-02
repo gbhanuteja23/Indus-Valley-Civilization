@@ -133,6 +133,16 @@ void main() {
         N = PerturbNormalCotangent(N, vWorldPos, vTexUV, mapN);
     }
 
+    // World-Y Waterline Capillary Wetness Darkening inside the Great Bath sunken tank (waterline Y = 7.07 m)
+    if (u_Solar.waterParams.w > 0.5 &&
+        abs(vWorldPos.x - (-118.0)) < 4.18 &&
+        abs(vWorldPos.z - (-46.0)) < 6.68 &&
+        vWorldPos.y < 7.50) {
+        float wetness = 1.0 - smoothstep(7.06, 7.48, vWorldPos.y);
+        albedo *= mix(1.0, 0.60, wetness);
+        roughness = mix(roughness, 0.22, wetness);
+    }
+
     float metallic = clamp(u_PBRParams.x, 0.0, 1.0);
     float ior = max(u_PBRParams.y, 1.01);
     float transmission = clamp(u_PBRParams.z, 0.0, 1.0);

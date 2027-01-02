@@ -1093,14 +1093,23 @@ private:
         }
 
         const float* citizens = m_IvcEnv->citizen_data();
+        const float walkClock = static_cast<float>(m_IvcEnv->step_count()) * m_IvcEnv->spec().dt_sec;
         for (int i = 0; i < rt::IvcMohenjoDaroEnv::kNumCitizens; ++i) {
             const int32_t entIdx = m_IvcCitizenEntities[static_cast<size_t>(i)];
             if (entIdx >= 0 && static_cast<size_t>(entIdx) < m_Scene.entities.size()) {
                 const float* p = citizens + static_cast<size_t>(i) * 6u;
+                const float spd = std::clamp(p[4], 0.0f, 2.2f);
+                const float strideWeight = std::clamp(spd / 1.25f, 0.0f, 1.0f);
+                const float gaitPhase = walkClock * (4.6f + 1.8f * strideWeight) + static_cast<float>(i) * 0.73f;
+                const float bobY = std::abs(std::sin(gaitPhase)) * 0.032f * strideWeight;
+                const float swayRoll = std::sin(gaitPhase) * 0.034f * strideWeight;
+
                 auto& tr = m_Scene.entities[static_cast<size_t>(entIdx)].transform;
-                tr.SetPosition(glm::vec3(p[0], p[1], p[2]));
+                tr.SetPosition(glm::vec3(p[0], p[1] + bobY, p[2]));
                 const float halfYaw = (p[3] + 3.14159265f) * 0.5f;
-                tr.SetRotation(glm::quat(std::cos(halfYaw), 0.0f, std::sin(halfYaw), 0.0f));
+                const glm::quat qYaw(std::cos(halfYaw), 0.0f, std::sin(halfYaw), 0.0f);
+                const glm::quat qSway(std::cos(swayRoll * 0.5f), 0.0f, 0.0f, std::sin(swayRoll * 0.5f));
+                tr.SetRotation(qYaw * qSway);
             }
         }
 
@@ -1220,13 +1229,21 @@ private:
             if (!respectExplicitMode) {
                 m_RenderMode = RenderMode::PathTraced;
             }
-            m_PTSettings.enableDenoiser = false;
+            m_PTSettings.enableDenoiser = true;
+            m_PTSettings.maxBounces = std::max(m_PTSettings.maxBounces, 7u);
             m_IvcCameraLocked = true;
             m_IvcStreetWalkMode = false;
             m_IvcPaused = true;
+            if (!m_CLI.solarHourArg.has_value()) {
+                // Warm morning-midday raking sun illuminating colonnade piers, madder drapes & turquoise submerged steps
+                m_Scene.environment.solar.solarHour = 10.65f;
+                if (m_IvcEnv) {
+                    m_IvcEnv->set_solar_hour(10.65f);
+                }
+            }
             m_Scene.camera.SetNearFar(0.05f, 1500.0f);
             m_Scene.camera.SetFovDegrees(48.0f);
-            m_Scene.camera.LookAt(glm::vec3(-116.2f, 10.35f, -38.2f), glm::vec3(-118.3f, 6.45f, -47.2f));
+            m_Scene.camera.LookAt(glm::vec3(-116.1f, 10.25f, -37.9f), glm::vec3(-118.2f, 6.65f, -47.6f));
             m_Scene.MarkGeometryDirty();
             m_Scene.MarkEnvironmentDirty();
             if (m_ViewportRenderer) {

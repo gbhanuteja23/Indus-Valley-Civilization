@@ -123,81 +123,6 @@ def Xform "root" (
             }
         }
 
-        def Material "MudPlaster_Alluvial" (
-            prepend apiSchemas = ["ColorSpaceAPI"]
-        )
-        {
-            uniform token colorSpace:name = "lin_rec709_scene"
-            token outputs:surface.connect = </root/_materials/MudPlaster_Alluvial/Principled_BSDF.outputs:surface>
-            custom string userProperties:blender:data_name = "MudPlaster_Alluvial"
-
-            def Shader "Principled_BSDF"
-            {
-                uniform token info:id = "UsdPreviewSurface"
-                float inputs:clearcoat = 0
-                float inputs:clearcoatRoughness = 0.03
-                color3f inputs:diffuseColor.connect = </root/_materials/MudPlaster_Alluvial/Tex_Albedo.outputs:rgb>
-                float inputs:ior = 1.48
-                float inputs:metallic = 0
-                normal3f inputs:normal.connect = </root/_materials/MudPlaster_Alluvial/Tex_Normal.outputs:rgb>
-                float inputs:opacity = 1
-                float inputs:roughness.connect = </root/_materials/MudPlaster_Alluvial/Tex_Roughness.outputs:r>
-                float inputs:specular = 0.5
-                token outputs:surface
-            }
-
-            def Shader "Tex_Albedo" (
-                prepend apiSchemas = ["ColorSpaceAPI"]
-            )
-            {
-                uniform token colorSpace:name = "srgb_rec709_display"
-                uniform token info:id = "UsdUVTexture"
-                asset inputs:file = @../textures/mud_plaster_alluvial_albedo.png@
-                token inputs:sourceColorSpace = "sRGB"
-                float2 inputs:st.connect = </root/_materials/MudPlaster_Alluvial/uvmap.outputs:result>
-                token inputs:wrapS = "repeat"
-                token inputs:wrapT = "repeat"
-                float3 outputs:rgb
-            }
-
-            def Shader "uvmap"
-            {
-                uniform token info:id = "UsdPrimvarReader_float2"
-                string inputs:varname = "st"
-                float2 outputs:result
-            }
-
-            def Shader "Tex_Roughness" (
-                prepend apiSchemas = ["ColorSpaceAPI"]
-            )
-            {
-                uniform token colorSpace:name = "data"
-                uniform token info:id = "UsdUVTexture"
-                asset inputs:file = @../textures/mud_plaster_alluvial_roughness.png@
-                token inputs:sourceColorSpace = "raw"
-                float2 inputs:st.connect = </root/_materials/MudPlaster_Alluvial/uvmap.outputs:result>
-                token inputs:wrapS = "repeat"
-                token inputs:wrapT = "repeat"
-                float outputs:r
-            }
-
-            def Shader "Tex_Normal" (
-                prepend apiSchemas = ["ColorSpaceAPI"]
-            )
-            {
-                uniform token colorSpace:name = "data"
-                uniform token info:id = "UsdUVTexture"
-                float4 inputs:bias = (-1, -1, -1, -1)
-                asset inputs:file = @../textures/mud_plaster_alluvial_normal.png@
-                float4 inputs:scale = (2, 2, 2, 2)
-                token inputs:sourceColorSpace = "raw"
-                float2 inputs:st.connect = </root/_materials/MudPlaster_Alluvial/uvmap.outputs:result>
-                token inputs:wrapS = "repeat"
-                token inputs:wrapT = "repeat"
-                float3 outputs:rgb
-            }
-        }
-
         def Material "Teak_Timber" (
             prepend apiSchemas = ["ColorSpaceAPI"]
         )
@@ -272,32 +197,80 @@ def Xform "root" (
                 float3 outputs:rgb
             }
         }
-    }
 
-    def Xform "CitadelGranary_Plaster"
-    {
-        custom string userProperties:blender:object_name = "CitadelGranary_Plaster"
-
-        def Mesh "CitadelGranary_Plaster" (
-            active = true
-            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        def Material "MudPlaster_Alluvial" (
+            prepend apiSchemas = ["ColorSpaceAPI"]
         )
         {
-            uniform bool doubleSided = 1
-            float3[] extent = [(-13.2, -8.2, 6.43), (13.2, 8.2, 6.75)]
-            int[] faceVertexCounts = [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
-            int[] faceVertexIndices = [3, 1, 0, 5, 7, 4, 1, 4, 0, 2, 5, 1, 3, 6, 2, 0, 7, 3, 3, 2, 1, 5, 6, 7, 1, 5, 4, 2, 6, 5, 3, 7, 6, 0, 4, 7]
-            rel material:binding = </root/_materials/MudPlaster_Alluvial>
-            normal3f[] normals = [(0, 0, -1), (0, 0, 1), (0, -1, 0), (1, 0, 0), (0, 1, 0), (-1, 0, 0), (0, 0, -1), (0, 0, 1), (0, -1, 0), (1, 0, 0), (0, 1, 0), (-1, 0, 0)] (
-                interpolation = "uniform"
+            uniform token colorSpace:name = "lin_rec709_scene"
+            token outputs:surface.connect = </root/_materials/MudPlaster_Alluvial/Principled_BSDF.outputs:surface>
+            custom string userProperties:blender:data_name = "MudPlaster_Alluvial"
+
+            def Shader "Principled_BSDF"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                float inputs:clearcoat = 0
+                float inputs:clearcoatRoughness = 0.03
+                color3f inputs:diffuseColor.connect = </root/_materials/MudPlaster_Alluvial/Tex_Albedo.outputs:rgb>
+                float inputs:ior = 1.48
+                float inputs:metallic = 0
+                normal3f inputs:normal.connect = </root/_materials/MudPlaster_Alluvial/Tex_Normal.outputs:rgb>
+                float inputs:opacity = 1
+                float inputs:roughness.connect = </root/_materials/MudPlaster_Alluvial/Tex_Roughness.outputs:r>
+                float inputs:specular = 0.5
+                token outputs:surface
+            }
+
+            def Shader "Tex_Albedo" (
+                prepend apiSchemas = ["ColorSpaceAPI"]
             )
-            point3f[] points = [(-13.2, -8.2, 6.43), (13.2, -8.2, 6.43), (13.2, 8.2, 6.43), (-13.2, 8.2, 6.43), (-13.2, -8.2, 6.75), (13.2, -8.2, 6.75), (13.2, 8.2, 6.75), (-13.2, 8.2, 6.75)]
-            texCoord2f[] primvars:st = [(-11.285714, -6.8214283), (-11.285714, 0.35714257), (-6.8214283, 0.35714257), (-6.8214283, 0.35714257), (12.285714, -6.8214283), (12.285714, 0.35714257), (12.285714, 0.35714257), (12.285714, 7.8214283), (7.8214283, 0.35714257), (7.8214283, 0.35714257), (-11.285714, 7.8214283), (-11.285714, 0.35714257), (-11.285714, -6.8214283), (-11.285714, 0.642857), (-6.8214283, 0.642857), (12.285714, -6.8214283), (12.285714, 0.642857), (-6.8214283, 0.642857), (12.285714, 7.8214283), (7.8214283, 0.642857), (12.285714, 0.642857), (-11.285714, 7.8214283), (-11.285714, 0.642857), (7.8214283, 0.642857)] (
-                interpolation = "faceVarying"
+            {
+                uniform token colorSpace:name = "srgb_rec709_display"
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @../textures/mud_plaster_alluvial_albedo.png@
+                token inputs:sourceColorSpace = "sRGB"
+                float2 inputs:st.connect = </root/_materials/MudPlaster_Alluvial/uvmap.outputs:result>
+                token inputs:wrapS = "repeat"
+                token inputs:wrapT = "repeat"
+                float3 outputs:rgb
+            }
+
+            def Shader "uvmap"
+            {
+                uniform token info:id = "UsdPrimvarReader_float2"
+                string inputs:varname = "st"
+                float2 outputs:result
+            }
+
+            def Shader "Tex_Roughness" (
+                prepend apiSchemas = ["ColorSpaceAPI"]
             )
-            int[] primvars:st:indices = [10, 4, 0, 15, 21, 12, 5, 13, 1, 8, 17, 3, 11, 20, 6, 2, 23, 9, 10, 7, 4, 15, 18, 21, 5, 16, 13, 8, 19, 17, 11, 22, 20, 2, 14, 23]
-            uniform token subdivisionScheme = "none"
-            custom string userProperties:blender:data_name = "CitadelGranary_Plaster"
+            {
+                uniform token colorSpace:name = "data"
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @../textures/mud_plaster_alluvial_roughness.png@
+                token inputs:sourceColorSpace = "raw"
+                float2 inputs:st.connect = </root/_materials/MudPlaster_Alluvial/uvmap.outputs:result>
+                token inputs:wrapS = "repeat"
+                token inputs:wrapT = "repeat"
+                float outputs:r
+            }
+
+            def Shader "Tex_Normal" (
+                prepend apiSchemas = ["ColorSpaceAPI"]
+            )
+            {
+                uniform token colorSpace:name = "data"
+                uniform token info:id = "UsdUVTexture"
+                float4 inputs:bias = (-1, -1, -1, -1)
+                asset inputs:file = @../textures/mud_plaster_alluvial_normal.png@
+                float4 inputs:scale = (2, 2, 2, 2)
+                token inputs:sourceColorSpace = "raw"
+                float2 inputs:st.connect = </root/_materials/MudPlaster_Alluvial/uvmap.outputs:result>
+                token inputs:wrapS = "repeat"
+                token inputs:wrapT = "repeat"
+                float3 outputs:rgb
+            }
         }
     }
 
@@ -325,6 +298,33 @@ def Xform "root" (
             int[] primvars:st:indices = [10, 4, 0, 15, 21, 12, 5, 13, 1, 8, 17, 3, 11, 20, 6, 2, 23, 9, 34, 28, 24, 39, 45, 36, 29, 37, 25, 32, 41, 27, 35, 44, 30, 26, 47, 33, 58, 52, 48, 63, 69, 60, 53, 61, 49, 56, 65, 51, 59, 68, 54, 50, 71, 57, 82, 76, 72, 87, 93, 84, 77, 85, 73, 80, 89, 75, 83, 92, 78, 74, 95, 81, 106, 100, 96, 111, 117, 108, 101, 109, 97, 104, 113, 99, 107, 116, 102, 98, 119, 105, 130, 124, 120, 135, 141, 132, 125, 133, 121, 128, 137, 123, 131, 140, 126, 122, 143, 129, 154, 148, 144, 159, 165, 156, 149, 157, 145, 152, 161, 147, 155, 164, 150, 146, 167, 153, 178, 172, 168, 183, 189, 180, 173, 181, 169, 176, 185, 171, 179, 188, 174, 170, 191, 177, 200, 195, 192, 204, 209, 202, 196, 203, 193, 198, 206, 194, 201, 208, 198, 193, 211, 199, 222, 216, 212, 227, 233, 224, 217, 225, 213, 220, 229, 215, 223, 232, 218, 214, 235, 221, 246, 240, 236, 251, 257, 248, 241, 249, 237, 244, 253, 239, 247, 256, 242, 238, 259, 245, 270, 264, 260, 275, 281, 272, 265, 273, 261, 268, 277, 263, 271, 280, 266, 262, 283, 269, 294, 288, 284, 299, 305, 296, 289, 297, 285, 292, 301, 287, 295, 304, 290, 286, 307, 293, 318, 312, 308, 323, 329, 320, 313, 321, 309, 316, 325, 311, 319, 328, 314, 310, 331, 317, 342, 336, 332, 347, 353, 344, 337, 345, 333, 340, 349, 335, 343, 352, 338, 334, 355, 341, 366, 360, 356, 371, 377, 368, 361, 369, 357, 364, 373, 359, 367, 376, 362, 358, 379, 365, 10, 7, 4, 15, 18, 21, 5, 16, 13, 8, 19, 17, 11, 22, 20, 2, 14, 23, 34, 31, 28, 39, 42, 45, 29, 40, 37, 32, 43, 41, 35, 46, 44, 26, 38, 47, 58, 55, 52, 63, 66, 69, 53, 64, 61, 56, 67, 65, 59, 70, 68, 50, 62, 71, 82, 79, 76, 87, 90, 93, 77, 88, 85, 80, 91, 89, 83, 94, 92, 74, 86, 95, 106, 103, 100, 111, 114, 117, 101, 112, 109, 104, 115, 113, 107, 118, 116, 98, 110, 119, 130, 127, 124, 135, 138, 141, 125, 136, 133, 128, 139, 137, 131, 142, 140, 122, 134, 143, 154, 151, 148, 159, 162, 165, 149, 160, 157, 152, 163, 161, 155, 166, 164, 146, 158, 167, 178, 175, 172, 183, 186, 189, 173, 184, 181, 176, 187, 185, 179, 190, 188, 170, 182, 191, 200, 197, 195, 204, 207, 209, 196, 205, 203, 198, 208, 206, 201, 210, 208, 193, 203, 211, 222, 219, 216, 227, 230, 233, 217, 228, 225, 220, 231, 229, 223, 234, 232, 214, 226, 235, 246, 243, 240, 251, 254, 257, 241, 252, 249, 244, 255, 253, 247, 258, 256, 238, 250, 259, 270, 267, 264, 275, 278, 281, 265, 276, 273, 268, 279, 277, 271, 282, 280, 262, 274, 283, 294, 291, 288, 299, 302, 305, 289, 300, 297, 292, 303, 301, 295, 306, 304, 286, 298, 307, 318, 315, 312, 323, 326, 329, 313, 324, 321, 316, 327, 325, 319, 330, 328, 310, 322, 331, 342, 339, 336, 347, 350, 353, 337, 348, 345, 340, 351, 349, 343, 354, 352, 334, 346, 355, 366, 363, 360, 371, 374, 377, 361, 372, 369, 364, 375, 373, 367, 378, 376, 358, 370, 379]
             uniform token subdivisionScheme = "none"
             custom string userProperties:blender:data_name = "CitadelGranary_Timber"
+        }
+    }
+
+    def Xform "CitadelGranary_Plaster"
+    {
+        custom string userProperties:blender:object_name = "CitadelGranary_Plaster"
+
+        def Mesh "CitadelGranary_Plaster" (
+            active = true
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(-13.2, -8.2, 6.43), (13.2, 8.2, 6.75)]
+            int[] faceVertexCounts = [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+            int[] faceVertexIndices = [3, 1, 0, 5, 7, 4, 1, 4, 0, 2, 5, 1, 3, 6, 2, 0, 7, 3, 3, 2, 1, 5, 6, 7, 1, 5, 4, 2, 6, 5, 3, 7, 6, 0, 4, 7]
+            rel material:binding = </root/_materials/MudPlaster_Alluvial>
+            normal3f[] normals = [(0, 0, -1), (0, 0, 1), (0, -1, 0), (1, 0, 0), (0, 1, 0), (-1, 0, 0), (0, 0, -1), (0, 0, 1), (0, -1, 0), (1, 0, 0), (0, 1, 0), (-1, 0, 0)] (
+                interpolation = "uniform"
+            )
+            point3f[] points = [(-13.2, -8.2, 6.43), (13.2, -8.2, 6.43), (13.2, 8.2, 6.43), (-13.2, 8.2, 6.43), (-13.2, -8.2, 6.75), (13.2, -8.2, 6.75), (13.2, 8.2, 6.75), (-13.2, 8.2, 6.75)]
+            texCoord2f[] primvars:st = [(-11.285714, -6.8214283), (-11.285714, 0.35714257), (-6.8214283, 0.35714257), (-6.8214283, 0.35714257), (12.285714, -6.8214283), (12.285714, 0.35714257), (12.285714, 0.35714257), (12.285714, 7.8214283), (7.8214283, 0.35714257), (7.8214283, 0.35714257), (-11.285714, 7.8214283), (-11.285714, 0.35714257), (-11.285714, -6.8214283), (-11.285714, 0.642857), (-6.8214283, 0.642857), (12.285714, -6.8214283), (12.285714, 0.642857), (-6.8214283, 0.642857), (12.285714, 7.8214283), (7.8214283, 0.642857), (12.285714, 0.642857), (-11.285714, 7.8214283), (-11.285714, 0.642857), (7.8214283, 0.642857)] (
+                interpolation = "faceVarying"
+            )
+            int[] primvars:st:indices = [10, 4, 0, 15, 21, 12, 5, 13, 1, 8, 17, 3, 11, 20, 6, 2, 23, 9, 10, 7, 4, 15, 18, 21, 5, 16, 13, 8, 19, 17, 11, 22, 20, 2, 14, 23]
+            uniform token subdivisionScheme = "none"
+            custom string userProperties:blender:data_name = "CitadelGranary_Plaster"
         }
     }
 }

@@ -12,7 +12,7 @@ KITS_DIR = ROOT / "assets" / "ivc" / "kits_usda"
 TEX_DIR = ROOT / "assets" / "ivc" / "textures"
 
 EXPECTED_KITS: dict[str, int] = {
-    "hero_great_bath.usda": 25000,
+    "hero_great_bath.usda": 35000,
     "house_small_1f.usda": 3000,
     "house_courtyard_2f.usda": 3000,
     "house_merchant_2f.usda": 3000,
@@ -23,10 +23,16 @@ EXPECTED_KITS: dict[str, int] = {
     "citadel_wall_battered.usda": 1200,
     "citadel_bastion_tower.usda": 1000,
     "citadel_granary_hall.usda": 4000,
+    "tree_pipal_harappan.usda": 1200,
+    "tree_neem_harappan.usda": 1100,
+    "tree_leaf_cluster_harappan.usda": 180,
     "bullock_cart_chassis.usda": 1600,
     "bullock_cart_wheel.usda": 800,
-    "zebu_proxy.usda": 1500,
-    "citizen_harappan.usda": 800,
+    "zebu_proxy.usda": 2800,
+    "citizen_harappan.usda": 2600,
+    "citizen_priest_elder.usda": 2600,
+    "citizen_merchant.usda": 2600,
+    "citizen_artisan.usda": 2600,
     "relic_pashupati_seal.usda": 2600,
 }
 
@@ -40,6 +46,13 @@ EXPECTED_TEXTURES = [
     "teak_timber_albedo.png",
     "terracotta_pottery_albedo.png",
     "steatite_carved_albedo.png",
+    "sandstone_bleached_tiles_albedo.png",
+    "sandstone_bleached_tiles_normal.png",
+    "sandstone_bleached_tiles_roughness.png",
+    "harappan_madder_cloth_albedo.png",
+    "harappan_ochre_cloth_albedo.png",
+    "bark_harappan_tree_albedo.png",
+    "foliage_harappan_canopy_albedo.png",
     "pashupati_seal_albedo.png",
     "pashupati_seal_normal.png",
     "pashupati_seal_roughness.png",

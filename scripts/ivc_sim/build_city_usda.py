@@ -144,6 +144,9 @@ def main() -> None:
         ("Proto_DrainSoakPit", "../assets/ivc/kits_usda/drain_soak_pit.usda"),           # 6
         ("Proto_CitadelWall", "../assets/ivc/kits_usda/citadel_wall_battered.usda"),     # 7
         ("Proto_CitadelBastion", "../assets/ivc/kits_usda/citadel_bastion_tower.usda"),  # 8
+        ("Proto_TreePipal", "../assets/ivc/kits_usda/tree_pipal_harappan.usda"),         # 9  (Sacred Pipal tree)
+        ("Proto_TreeNeem", "../assets/ivc/kits_usda/tree_neem_harappan.usda"),           # 10 (Neem / Acacia tree)
+        ("Proto_TreeLeafCluster", "../assets/ivc/kits_usda/tree_leaf_cluster_harappan.usda"), # 11 (Instanced foliage lobe)
     ]
 
     house_instances: list[tuple[int, tuple[float, float, float], tuple[float, float, float, float], tuple[float, float, float]]] = []
@@ -325,7 +328,69 @@ def main() -> None:
 
                     cursor_x += kw + rng.uniform(0.35, 0.85)
 
-    all_instances = house_instances + infra_instances
+    # --- 3.5. Indigenous Harappan Flora via UsdGeomPointInstancer (Pipal & Neem + Instanced Leaf-Crown Clusters) ---
+    flora_instances: list[tuple[int, tuple[float, float, float], tuple[float, float, float, float], tuple[float, float, float]]] = []
+    tree_colliders: list[dict] = []
+
+    def _add_instanced_tree(is_pipal: bool, tx: float, ty: float, tz: float, yaw_deg: float, scale_u: float) -> None:
+        proto_id = 9 if is_pipal else 10
+        flora_instances.append((proto_id, (tx, ty, tz), quat_y_wxyz(yaw_deg), (scale_u, scale_u, scale_u)))
+        tree_colliders.append({"pos": [round(tx, 2), round(ty, 2), round(tz, 2)], "radius": round(0.48 * scale_u, 2)})
+        # Add 2 supplemental UsdGeomPointInstancer leaf-crown clusters per Pipal tree for lush low-poly canopy depth!
+        if is_pipal:
+            rad = math.radians(yaw_deg)
+            for ang_off, h_off, l_sc in ((0.65, 5.15, 0.92), (-2.15, 4.95, 0.86)):
+                lx = tx + math.cos(rad + ang_off) * 1.45 * scale_u
+                lz = tz + math.sin(rad + ang_off) * 1.45 * scale_u
+                ly = ty + h_off * scale_u
+                flora_instances.append((
+                    11,
+                    (lx, ly, lz),
+                    quat_y_wxyz(yaw_deg + math.degrees(ang_off)),
+                    (l_sc * scale_u, l_sc * scale_u, l_sc * scale_u),
+                ))
+
+    # 1. Outer Western Boulevard (X = -23.8) & Eastern Third Street (X = +203.8) roadside shade trees
+    #    Matches exact Jolt `tree_obstacles_` coordinates in `IvcMohenjoDaroEnv::build_static_city_colliders()`!
+    tz_road = -172.0
+    t_counter = 0
+    while tz_road <= 172.0 + 1e-3:
+        if abs(tz_road) >= 10.5:
+            gy_w = drain_grade_y(-23.8, tz_road)
+            gy_e = drain_grade_y(203.8, tz_road)
+            _add_instanced_tree(t_counter % 2 == 0, -23.8, gy_w, tz_road, (t_counter * 67.0) % 360.0, 0.94 + 0.12 * (t_counter % 3))
+            _add_instanced_tree(t_counter % 2 == 1, 203.8, gy_e, tz_road, (t_counter * 113.0) % 360.0, 0.92 + 0.10 * ((t_counter + 1) % 3))
+            t_counter += 1
+        tz_road += 22.0
+
+    # 2. Shade trees beside public street wells, Citadel Ramp forecourt, Great Bath courtyard & Granary plaza
+    landmark_trees = [
+        (True,  -103.5, 7.52, -62.5, 0.98),  # Great Bath North Forecourt sacred Pipal
+        (False, -132.5, 7.52, -57.5, 0.95),  # Great Bath West Precinct Neem
+        (True,  -104.0, 7.52, -29.5, 0.92),  # Great Bath South Portal Pipal
+        (True,  -138.0, 7.50, -16.0, 1.04),  # Citadel Granary Plaza Pipal
+        (False,  -74.0, 7.50, -15.5, 0.94),  # Citadel East Gate Inside North Neem
+        (False,  -74.0, 7.50, +15.5, 0.96),  # Citadel East Gate Inside South Neem
+        (True,   -24.5, drain_grade_y(-24.5, -13.0), -13.0, 1.02),  # Citadel Ramp Plaza North Pipal
+        (True,   -24.5, drain_grade_y(-24.5, +13.0), +13.0, 1.00),  # Citadel Ramp Plaza South Pipal
+        (False,   40.6, drain_grade_y(40.6, -74.5), -74.5, 0.92),   # First Street North Well Neem
+        (True,    51.4, drain_grade_y(51.4, +74.5), +74.5, 0.94),   # First Street South Well Pipal
+        (False,   40.6, drain_grade_y(40.6,  -8.5),  -8.5, 0.90),   # First Street Central Bazaar NW Neem
+        (True,    51.4, drain_grade_y(51.4,  +8.5),  +8.5, 0.95),   # First Street Central Bazaar SE Pipal
+        (False,  116.6, drain_grade_y(116.6, -36.5), -36.5, 0.92),  # Second Street Merchant Well Neem
+        (True,   127.4, drain_grade_y(127.4, +112.5), +112.5, 0.96),# Second Street South Well Pipal
+        (False,  127.4, drain_grade_y(127.4,  -8.5),  -8.5, 0.90),  # Second Street Central Crossroads Neem
+        (False,  192.6, drain_grade_y(192.6, -74.5), -74.5, 0.92),  # Third Street Potter's Well Neem
+    ]
+    for idx_lt, (is_pip, lx, ly, lz, lsc) in enumerate(landmark_trees):
+        _add_instanced_tree(is_pip, lx, ly, lz, (idx_lt * 83.0) % 360.0, lsc)
+
+    # 3. Domestic Neem courtyard trees rising gently inside larger 2-story Merchant & Courtyard homes
+    for idx_h, (h_proto, h_pos, _, _) in enumerate(house_instances):
+        if h_proto in (1, 2) and (idx_h % 4 == 0):
+            _add_instanced_tree(False, h_pos[0] + 0.4, h_pos[1], h_pos[2] - 0.3, (idx_h * 57.0) % 360.0, 0.76)
+
+    all_instances = house_instances + infra_instances + flora_instances
 
     proto_blocks = []
     for p_name, p_rel in proto_defs:
@@ -407,6 +472,11 @@ def main() -> None:
         }}"""
         )
 
+    citizen_archetype_kits = [
+        "../assets/ivc/kits_usda/citizen_priest_elder.usda",
+        "../assets/ivc/kits_usda/citizen_merchant.usda",
+        "../assets/ivc/kits_usda/citizen_artisan.usda",
+    ]
     for pi in range(220):
         ax = ns_avenues_x[pi % len(ns_avenues_x)] + rng.uniform(-2.9, 2.9)
         pz = rng.uniform(-180.0, 180.0)
@@ -417,9 +487,10 @@ def main() -> None:
             pz = -46.0 + rng.uniform(-18.0, -14.0) if pi % 2 == 0 else -46.0 + rng.uniform(14.0, 18.0)
             py = 7.52
         pyaw = rng.uniform(0.0, 360.0)
+        cit_kit = citizen_archetype_kits[0] if (pi < 18 and pi % 2 == 0) else citizen_archetype_kits[pi % 3]
         dynamic_prims.append(
             f"""        def Xform "Citizen_{pi:03d}" (
-            prepend references = @../assets/ivc/kits_usda/citizen_harappan.usda@
+            prepend references = @{cit_kit}@
         )
         {{
             double3 xformOp:translate = ({ax:.3f}, {py:.3f}, {pz:.3f})
@@ -647,10 +718,12 @@ def Xform "World"
         "latitude_deg": 27.3242,
         "house_instance_count": len(house_instances),
         "infra_instance_count": len(infra_instances),
+        "flora_instance_count": len(flora_instances),
         "total_point_instances": len(all_instances),
         "ns_avenues_x": ns_avenues_x,
         "ew_lanes_z": [0.0, *ew_lanes_z],
         "static_block_colliders": static_block_colliders,
+        "tree_colliders": tree_colliders,
         "cart_routes": [
             # Route 0: First Street North <-> Central Avenue <-> Second Street North Loop
             [[46.0, 0.3, -158.0], [46.0, 0.3, 0.0], [122.0, 0.2, 0.0], [122.0, 0.2, -158.0], [122.0, 0.2, 0.0], [46.0, 0.3, 0.0]],
